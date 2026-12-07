@@ -1,0 +1,1065 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileCheck2,
+  FileCode2,
+  FileDown,
+  FileText,
+  Loader2,
+  Printer,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { TopNavBar } from '../components/TopNavBar';
+import { useExam } from '../context/ExamContext';
+import { AppStrings } from '../data/appStrings';
+import { ExamExportManager } from '../services/exportManager';
+import { EXAM_MODULES, ExamSet, ExportScope } from '../types/exam';
+
+export const DownloadScreen: React.FC = () => {
+  const {
+    examSets,
+    osdExamSets,
+    allExamSets,
+    selectedExam,
+    selectExam,
+    settings,
+    updateSettings,
+    downloadResult,
+    dismissDownloadResult,
+    downloadDirectPdf,
+    downloadSolutionPdf,
+    downloadPdf,
+    downloadDocx,
+    downloadHtml,
+    downloadOmnibusPdf,
+    downloadBatchDocx,
+    downloadBatchPdf,
+    downloadBatchHtml,
+    downloadBatchZip,
+  } = useExam();
+
+  const lang = settings.appLanguage;
+  const previewSectionRef = useRef<HTMLDivElement | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  // Single Exam Studio State
+  const [singleScope, setSingleScope] = useState<ExportScope>('FULL_BOOKLET');
+  const [showLivePreview, setShowLivePreview] = useState<boolean>(false);
+  const [previewZoom, setPreviewZoom] = useState<number>(1.0);
+  const [copiedHtml, setCopiedHtml] = useState<boolean>(false);
+
+  // Batch Export Studio State
+  const [batchScope, setBatchScope] = useState<ExportScope>('FULL_BOOKLET');
+  const [batchIncludeAnswers, setBatchIncludeAnswers] = useState<boolean>(false);
+
+  const availableBatchSets = useMemo(() => {
+    if (batchScope === 'OSD_SPRECHEN') return osdExamSets;
+    if (batchScope === 'SPRECHEN') return examSets;
+    return allExamSets;
+  }, [batchScope, examSets, osdExamSets, allExamSets]);
+
+  const [selectedSetSerials, setSelectedSetSerials] = useState<string[]>(() =>
+    availableBatchSets.map((s) => s.serialNumber)
+  );
+  const [isZipBuilding, setIsZipBuilding] = useState<boolean>(false);
+
+  useEffect(() => {
+    setSelectedSetSerials(availableBatchSets.map((s) => s.serialNumber));
+  }, [availableBatchSets]);
+
+  // Quick Download Catalog State
+  const [catalogSearch, setCatalogSearch] = useState<string>('');
+  const [catalogScope, setCatalogScope] = useState<ExportScope>('FULL_BOOKLET');
+
+  const currentExamIndex = useMemo(() => {
+    const idx = allExamSets.findIndex((e) => e.serialNumber === selectedExam.serialNumber);
+    return idx >= 0 ? idx : 0;
+  }, [allExamSets, selectedExam.serialNumber]);
+
+  const targetBatchSets = useMemo(
+    () => availableBatchSets.filter((e) => selectedSetSerials.includes(e.serialNumber)),
+    [availableBatchSets, selectedSetSerials]
+  );
+
+  const filteredCatalog = useMemo(() => {
+    const baseSets =
+      catalogScope === 'OSD_SPRECHEN'
+        ? osdExamSets
+        : catalogScope === 'SPRECHEN'
+        ? examSets
+        : allExamSets;
+    const q = catalogSearch.trim().toLowerCase();
+    if (!q) return baseSets;
+    return baseSets.filter(
+      (e) =>
+        e.serialNumber.toLowerCase().includes(q) ||
+        e.title.toLowerCase().includes(q) ||
+        e.theme.toLowerCase().includes(q)
+    );
+  }, [allExamSets, examSets, osdExamSets, catalogScope, catalogSearch]);
+
+  const previewHtml = useMemo(() => {
+    if (!showLivePreview) return '';
+    return ExamExportManager.generateHtmlExport(selectedExam, singleScope, settings);
+  }, [showLivePreview, selectedExam, singleScope, settings]);
+
+  const applyIframeZoom = () => {
+    const doc = previewIframeRef.current?.contentDocument;
+    if (doc?.documentElement) {
+      doc.documentElement.style.zoom = String(previewZoom);
+    }
+  };
+
+  useEffect(() => {
+    applyIframeZoom();
+  }, [previewZoom, showLivePreview]);
+
+  const handleStepExam = (delta: number) => {
+    if (allExamSets.length === 0) return;
+    const nextIdx = (currentExamIndex + delta + allExamSets.length) % allExamSets.length;
+    selectExam(allExamSets[nextIdx]);
+  };
+
+  const handleOpenPreviewFor = (exam: ExamSet, scope: ExportScope) => {
+    selectExam(exam);
+    setSingleScope(scope);
+    setShowLivePreview(true);
+    setTimeout(() => {
+      previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const handleCopyPreviewHtml = () => {
+    if (!previewHtml) return;
+    navigator.clipboard.writeText(previewHtml);
+    setCopiedHtml(true);
+    setTimeout(() => setCopiedHtml(false), 2000);
+  };
+
+  const toggleBatchSerial = (serial: string) => {
+    setSelectedSetSerials((prev) =>
+      prev.includes(serial) ? prev.filter((s) => s !== serial) : [...prev, serial]
+    );
+  };
+
+  const handleBatchZipDownload = async () => {
+    if (targetBatchSets.length === 0 || isZipBuilding) return;
+    setIsZipBuilding(true);
+    try {
+      await downloadBatchZip(batchScope, targetBatchSets, batchIncludeAnswers);
+    } finally {
+      setIsZipBuilding(false);
+    }
+  };
+
+  const scopeLabelText = (scope: ExportScope) => {
+    if (scope === 'OSD_SPRECHEN') return 'ÖSD SPRECHEN EXAMS';
+    if (scope === 'SPRECHEN') return 'GOETHE SPRECHEN EXAMS';
+    if (scope === 'ANSWER_KEY')
+      return lang === 'en' ? 'Answers & Evaluation' : 'Antworten & Bewertung';
+    return lang === 'en' ? 'Complete Booklet' : 'Komplettheft';
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-28 dark:bg-slate-950 dark:text-slate-100">
+      <TopNavBar
+        title={AppStrings.downloadTitle(lang)}
+        subtitle={AppStrings.downloadSubtitle(lang)}
+      />
+
+      <main className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 space-y-6">
+        {/* Page Header Summary Strip */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-amber-400 dark:bg-blue-950">
+                <Download className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+                    {lang === 'en'
+                      ? 'Official A1 Exam & Solution Downloads'
+                      : 'Amtlicher A1 Prüfungs- & Lösungs-Download'}
+                  </h2>
+                  <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
+                    DIN A4
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
+                  {lang === 'en'
+                    ? `Direct vector PDF files, editable Word DOCX documents, PDF-only batch ZIP archives, and standalone HTML sheets for all ${allExamSets.length} A1 Sprechen & ÖSD exam sets.`
+                    : `Direkte PDF-Dateien, bearbeitbare Word-DOCX-Dokumente, reine PDF-ZIP-Archive und Offline-HTML-Bögen für alle ${allExamSets.length} A1-Sprechen- & ÖSD-Prüfungssätze.`}
+                </p>
+              </div>
+            </div>
+
+            {/* Compact Numeric Metrics */}
+            <div className="grid grid-cols-3 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2.5 text-center dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/60 shrink-0">
+              <div className="px-3">
+                <span className="block font-mono text-base font-black tabular-nums text-slate-900 dark:text-white">
+                  {allExamSets.length}
+                </span>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {lang === 'en' ? 'Exam Sets' : 'Sätze'}
+                </span>
+              </div>
+              <div className="px-3">
+                <span className="block font-mono text-base font-black tabular-nums text-blue-900 dark:text-blue-400">
+                  2
+                </span>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {lang === 'en' ? 'Formats' : 'Formate'}
+                </span>
+              </div>
+              <div className="px-3">
+                <span className="block font-mono text-base font-black tabular-nums text-emerald-700 dark:text-emerald-400">
+                  {settings.a4MarginMm}mm
+                </span>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {lang === 'en' ? 'Margin' : 'Rand'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Active Download Feedback Banner */}
+        {downloadResult && downloadResult.success && (
+          <section
+            aria-live="polite"
+            className="flex flex-col gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/80 p-4 dark:border-emerald-800/70 dark:bg-emerald-950/30 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                  {lang === 'en' ? 'Export Ready' : 'Export bereitgestellt'}
+                </p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white break-all">
+                  {downloadResult.fileName}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                  {downloadResult.savedPathDescription} &bull;{' '}
+                  <span className="font-mono tabular-nums">{downloadResult.fileSizeFormatted}</span>{' '}
+                  &bull; {downloadResult.mimeType}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleOpenPreviewFor(selectedExam, singleScope)}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800 dark:bg-blue-700 dark:hover:bg-blue-600"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>{lang === 'en' ? 'A4 Preview' : 'A4 Vorschau'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={dismissDownloadResult}
+                className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                aria-label={AppStrings.close(lang)}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Primary 2-Column Export Studio */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* LEFT: Single Exam & Document Studio */}
+          <section className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between space-y-5">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {lang === 'en' ? 'Single Exam Export Studio' : 'Einzelprüfung Export-Studio'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {lang === 'en'
+                      ? 'Choose an exam set, module scope, and output format'
+                      : 'Prüfungssatz, Modulumfang und Dateiformat wählen'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLivePreview((prev) => !prev)}
+                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                    showLivePreview
+                      ? 'border-blue-700 bg-blue-900 text-white dark:bg-blue-700'
+                      : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  {showLivePreview ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {showLivePreview
+                      ? lang === 'en'
+                        ? 'Hide Preview'
+                        : 'Vorschau ausblenden'
+                      : lang === 'en'
+                      ? 'A4 Preview'
+                      : 'A4 Vorschau'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Exam Set Dropdown + Stepper */}
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {lang === 'en' ? 'Selected Exam Set' : 'Ausgewählter Prüfungssatz'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleStepExam(-1)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    aria-label="Previous exam set"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <select
+                    value={selectedExam.serialNumber}
+                    onChange={(e) => {
+                      const found = allExamSets.find((item) => item.serialNumber === e.target.value);
+                      if (found) selectExam(found);
+                    }}
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-hidden dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    {allExamSets.map((exam, idx) => (
+                      <option key={exam.serialNumber} value={exam.serialNumber}>
+                        {`${idx + 1}. ${exam.serialNumber} — ${exam.title}`}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => handleStepExam(1)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    aria-label="Next exam set"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 line-clamp-1">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {lang === 'en' ? 'Topic: ' : 'Thema: '}
+                  </span>
+                  {selectedExam.theme}
+                </p>
+              </div>
+
+              {/* Scope Selector */}
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {lang === 'en' ? 'Document Scope' : 'Prüfungsumfang'}
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {(['FULL_BOOKLET', 'SPRECHEN', 'OSD_SPRECHEN'] as ExportScope[]).map((scopeOption) => {
+                    const isActive = singleScope === scopeOption;
+                    const title =
+                      scopeOption === 'FULL_BOOKLET'
+                        ? lang === 'en'
+                          ? 'Full Booklet'
+                          : 'Komplettheft'
+                        : scopeOption === 'OSD_SPRECHEN'
+                        ? 'ÖSD SPRECHEN EXAMS'
+                        : 'GOETHE SPRECHEN EXAMS';
+                    const meta =
+                      scopeOption === 'FULL_BOOKLET'
+                        ? '15 Min. • Teil 1–3'
+                        : scopeOption === 'OSD_SPRECHEN'
+                        ? `${EXAM_MODULES.OSD_SPRECHEN.defaultDurationMinutes} Min. • ${EXAM_MODULES.OSD_SPRECHEN.maxPoints} P.`
+                        : `${EXAM_MODULES.SPRECHEN.defaultDurationMinutes} Min. • ${EXAM_MODULES.SPRECHEN.maxPoints} P.`;
+                    return (
+                      <button
+                        key={scopeOption}
+                        type="button"
+                        onClick={() => setSingleScope(scopeOption)}
+                        className={`flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          isActive
+                            ? 'border-blue-900 bg-blue-900 text-white shadow-xs dark:border-blue-500 dark:bg-blue-800'
+                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200'
+                        }`}
+                      >
+                        <span className="text-xs font-bold">{title}</span>
+                        <span
+                          className={`mt-0.5 font-mono text-[11px] tabular-nums ${
+                            isActive ? 'text-amber-300' : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {meta}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Export Options Row: Student-Ready Notice + A4 Margin */}
+              <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/40 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-2.5">
+                  <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                  <div>
+                    <span className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                      {lang === 'en'
+                        ? 'Student-Ready Exam Papers (Answer-Free)'
+                        : 'Schülergerechte Prüfungsbögen (ohne Lösungen)'}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {lang === 'en'
+                        ? 'Exam sheets contain no answers. Use the Answers & Evaluation section below for keys.'
+                        : 'Aufgabenhefte enthalten keine Antworten. Lösungen separat im Bereich unten laden.'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                    {lang === 'en' ? 'Margin:' : 'Rand:'}
+                  </span>
+                  {[10, 15, 20].map((mm) => (
+                    <button
+                      key={mm}
+                      type="button"
+                      onClick={() => updateSettings({ a4MarginMm: mm })}
+                      className={`rounded-lg px-2 py-1 font-mono text-[11px] font-bold tabular-nums transition ${
+                        settings.a4MarginMm === mm
+                          ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {mm}mm
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Direct One-Click Exam Paper Export Buttons */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => downloadDirectPdf(selectedExam, singleScope)}
+                  className="flex items-center justify-between rounded-xl bg-red-700 px-4 py-3 text-left text-white shadow-xs transition hover:bg-red-800"
+                >
+                  <div className="flex items-center gap-3">
+                    <FileDown className="h-5 w-5 shrink-0" />
+                    <div>
+                      <span className="block text-xs font-extrabold">
+                        {lang === 'en' ? 'Download Exam PDF (.pdf)' : 'Prüfungsbogen PDF (.pdf)'}
+                      </span>
+                      <span className="block text-[11px] text-red-100">
+                        {lang === 'en'
+                          ? 'Clean exam booklet with Titelblatt'
+                          : 'Sauberes Aufgabenheft mit Titelblatt'}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                    .PDF
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => downloadDocx(selectedExam, singleScope)}
+                  className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-left text-blue-950 transition hover:bg-blue-100 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-blue-100 dark:hover:bg-blue-950/70"
+                >
+                  <div className="flex items-center gap-3">
+                    <FileText className="h-5 w-5 shrink-0 text-blue-700 dark:text-blue-400" />
+                    <div>
+                      <span className="block text-xs font-extrabold">
+                        {lang === 'en' ? 'Download Word DOCX' : 'Word DOCX herunterladen'}
+                      </span>
+                      <span className="block text-[11px] text-slate-600 dark:text-slate-400">
+                        {lang === 'en' ? 'Editable Word document' : 'Bearbeitbares Word-Dokument'}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="rounded bg-blue-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                    .DOC
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => downloadPdf(selectedExam, singleScope)}
+                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-900 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700/80"
+                >
+                  <div className="flex items-center gap-3">
+                    <Printer className="h-5 w-5 shrink-0 text-slate-700 dark:text-slate-300" />
+                    <div>
+                      <span className="block text-xs font-extrabold">
+                        {lang === 'en' ? 'Print / Save A4 Sheet' : 'A4 Druckbogen drucken'}
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {lang === 'en' ? 'Browser A4 print layout' : 'Amtliches A4-Drucklayout'}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                    PRINT
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => downloadHtml(selectedExam, singleScope)}
+                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-900 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700/80"
+                >
+                  <div className="flex items-center gap-3">
+                    <FileCode2 className="h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                    <div>
+                      <span className="block text-xs font-extrabold">
+                        {lang === 'en' ? 'Offline HTML File' : 'Offline HTML-Datei'}
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {lang === 'en' ? 'Standalone browser file' : 'Eigenständige HTML-Kopie'}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                    .HTML
+                  </span>
+                </button>
+              </div>
+
+              {/* Dedicated Document Download Section: Answers & Official Evaluation Rubrics */}
+              <div className="rounded-2xl border-2 border-emerald-600/30 bg-emerald-50/50 p-4 dark:border-emerald-800/60 dark:bg-emerald-950/20 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-700 text-white shrink-0">
+                      <FileCheck2 className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950 dark:text-emerald-200">
+                        {lang === 'en'
+                          ? 'Answers & Evaluation Document Download'
+                          : 'Antworten, Lösungsschlüssel & Bewertung (Download)'}
+                      </h4>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        {lang === 'en'
+                          ? 'Separate document containing model dialogues, English translations & BEWERTUNG SPRECHEN (100 pt)'
+                          : 'Separates Dokument mit Musterdialogen, Übersetzungen & BEWERTUNG SPRECHEN (100 P.)'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPreviewFor(selectedExam, 'ANSWER_KEY')}
+                    className="flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300"
+                  >
+                    <Eye className="h-3 w-3" />
+                    <span>{lang === 'en' ? 'Preview Answers' : 'Vorschau'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => downloadSolutionPdf(selectedExam, singleScope)}
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800"
+                  >
+                    <FileDown className="h-3.5 w-3.5 shrink-0" />
+                    <span>PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadDocx(selectedExam, 'ANSWER_KEY')}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span>DOCX</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadPdf(selectedExam, 'ANSWER_KEY')}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                  >
+                    <Printer className="h-3.5 w-3.5 shrink-0" />
+                    <span>{lang === 'en' ? 'Print' : 'Drucken'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadHtml(selectedExam, 'ANSWER_KEY')}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>HTML</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* RIGHT: Batch Export Studio */}
+          <section className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between space-y-4">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-slate-950">
+                    <Archive className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      {lang === 'en' ? 'A1 Batch Packages' : 'Stapel-Export (Alle A1 Sätze)'}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {lang === 'en'
+                        ? `${targetBatchSets.length} of ${availableBatchSets.length} sets selected`
+                        : `${targetBatchSets.length} von ${availableBatchSets.length} Sätzen gewählt`}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Batch Module Scope */}
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {(['FULL_BOOKLET', 'SPRECHEN', 'OSD_SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((mod) => {
+                  const active = batchScope === mod;
+                  return (
+                    <button
+                      key={mod}
+                      type="button"
+                      onClick={() => setBatchScope(mod)}
+                      className={`rounded-lg py-2 px-1 text-xs font-bold transition ${
+                        active
+                          ? 'bg-slate-900 text-amber-400 dark:bg-blue-800 dark:text-white'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {mod === 'FULL_BOOKLET'
+                        ? lang === 'en'
+                          ? 'All 6'
+                          : 'Alle 6'
+                        : mod === 'OSD_SPRECHEN'
+                        ? 'ÖSD (3)'
+                        : mod === 'SPRECHEN'
+                        ? 'Goethe (3)'
+                        : lang === 'en'
+                        ? 'Answers'
+                        : 'Antworten'}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Include Separate Teacher Solutions Toggle */}
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                <input
+                  type="checkbox"
+                  checked={batchIncludeAnswers}
+                  onChange={(e) => setBatchIncludeAnswers(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-900 focus:ring-blue-600"
+                />
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {lang === 'en'
+                    ? 'Bundle separate Teacher Answer Keys & Rubric Appendix (question sheets stay answer-free)'
+                    : 'Separate Lösungs-PDFs / Lehrkräftebogen beifügen (Aufgabenbögen bleiben ohne Lösungen)'}
+                </span>
+              </label>
+
+              {/* Set Selector Shortcuts & Compact Grid */}
+              <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {lang === 'en' ? 'Sets Selection' : 'Satzauswahl'}
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSetSerials(availableBatchSets.map((s) => s.serialNumber))}
+                      className="text-blue-700 hover:underline dark:text-blue-400"
+                    >
+                      {lang === 'en' ? `All ${availableBatchSets.length}` : `Alle ${availableBatchSets.length}`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSetSerials([])}
+                      className="text-slate-400 hover:underline"
+                    >
+                      {lang === 'en' ? 'Clear' : 'Keine'}
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 max-h-32 overflow-y-auto">
+                  {availableBatchSets.map((exam, idx) => {
+                    const checked = selectedSetSerials.includes(exam.serialNumber);
+                    return (
+                      <button
+                        key={exam.serialNumber}
+                        type="button"
+                        onClick={() => toggleBatchSerial(exam.serialNumber)}
+                        title={exam.title}
+                        className={`flex items-center justify-center gap-1 rounded-md border py-1.5 px-1 font-mono text-[11px] font-bold tabular-nums transition ${
+                          checked
+                            ? 'border-blue-600 bg-blue-50 text-blue-950 dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-200'
+                            : 'border-slate-200 bg-white text-slate-400 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50'
+                        }`}
+                      >
+                        {checked && <Check className="h-3 w-3 text-blue-700 dark:text-blue-400" />}
+                        <span className="truncate">{exam.serialNumber.replace('DE-A1-', '').replace('OSD-A1-', 'ÖSD-')}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Batch Action Buttons */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={targetBatchSets.length === 0 || isZipBuilding}
+                  onClick={handleBatchZipDownload}
+                  className="flex w-full items-center justify-between rounded-xl bg-amber-500 px-4 py-3 text-slate-950 shadow-xs transition hover:bg-amber-400 disabled:opacity-50"
+                >
+                  <div className="flex items-center gap-2.5 text-left">
+                    {isZipBuilding ? (
+                      <Loader2 className="h-5 w-5 animate-spin shrink-0" />
+                    ) : (
+                      <Archive className="h-5 w-5 shrink-0" />
+                    )}
+                    <div>
+                      <span className="block text-xs font-black">
+                        {lang === 'en'
+                          ? `Download PDF-Only ZIP (${targetBatchSets.length} Sets)`
+                          : `ZIP-Archiv (Nur PDF, ${targetBatchSets.length} Sätze)`}
+                      </span>
+                      <span className="block text-[11px] font-medium text-slate-900/80">
+                        {lang === 'en'
+                          ? 'Master Omnibus + Individual Exam & Solution PDFs'
+                          : 'Gesamtausgabe + Einzel-PDFs & Lösungs-PDFs'}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="rounded bg-slate-950/15 px-1.5 py-0.5 font-mono text-[10px] font-black">
+                    .ZIP
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={targetBatchSets.length === 0}
+                    onClick={() =>
+                      downloadOmnibusPdf(batchScope, targetBatchSets, batchIncludeAnswers)
+                    }
+                    className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-red-700 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:opacity-50"
+                  >
+                    <FileDown className="h-4 w-4 shrink-0" />
+                    <span>{lang === 'en' ? 'Omnibus PDF' : 'Gesamt-PDF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={targetBatchSets.length === 0}
+                    onClick={() =>
+                      downloadBatchDocx(batchScope, targetBatchSets, batchIncludeAnswers)
+                    }
+                    className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-700 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    <FileText className="h-4 w-4 shrink-0" />
+                    <span>{lang === 'en' ? 'Batch DOCX' : 'Gesamt-DOCX'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={targetBatchSets.length === 0}
+                    onClick={() =>
+                      downloadBatchPdf(batchScope, targetBatchSets, batchIncludeAnswers)
+                    }
+                    className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <Printer className="h-3.5 w-3.5 shrink-0" />
+                    <span>{lang === 'en' ? 'A4 Print Batch' : 'A4 Stapeldruck'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={targetBatchSets.length === 0}
+                    onClick={() =>
+                      downloadBatchHtml(batchScope, targetBatchSets, batchIncludeAnswers)
+                    }
+                    className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{lang === 'en' ? 'Batch HTML' : 'Gesamt-HTML'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Embedded A4 Live Preview Section */}
+        {showLivePreview && (
+          <section
+            ref={previewSectionRef}
+            className="rounded-2xl border border-slate-300 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900 overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {lang === 'en' ? 'Authentic DIN A4 Preview' : 'Amtliche DIN A4 Vorschau'} —{' '}
+                  <span className="font-mono">{selectedExam.serialNumber}</span> (
+                  {scopeLabelText(singleScope)})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {selectedExam.title}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Zoom Controls */}
+                <div className="flex items-center gap-0.5 rounded-lg border border-slate-300 bg-white px-1.5 py-0.5 dark:border-slate-700 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))))}
+                    disabled={previewZoom <= 0.6}
+                    className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
+                    title={lang === 'en' ? 'Zoom out' : 'Verkleinern'}
+                    aria-label="Zoom out"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="min-w-[42px] text-center font-mono text-[11px] font-bold text-slate-800 tabular-nums dark:text-amber-300">
+                    {Math.round(previewZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
+                    disabled={previewZoom >= 1.4}
+                    className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
+                    title={lang === 'en' ? 'Zoom in' : 'Vergrößern'}
+                    aria-label="Zoom in"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                  {previewZoom !== 1.0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom(1.0)}
+                      className="ml-0.5 border-l border-slate-200 pl-1.5 pr-1 text-[10px] font-bold text-slate-500 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400 dark:hover:text-white"
+                      title={lang === 'en' ? 'Reset zoom' : 'Zurücksetzen'}
+                      aria-label="Reset zoom"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyPreviewHtml}
+                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>{copiedHtml ? (lang === 'en' ? 'Copied' : 'Kopiert') : 'HTML'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadDirectPdf(selectedExam, singleScope)}
+                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800"
+                >
+                  <FileDown className="h-3.5 w-3.5" />
+                  <span>PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadDocx(selectedExam, singleScope)}
+                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>DOCX</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLivePreview(false)}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                  aria-label={AppStrings.close(lang)}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="h-[640px] w-full bg-slate-200 p-3 sm:p-5 dark:bg-slate-950">
+              <iframe
+                ref={previewIframeRef}
+                onLoad={applyIframeZoom}
+                title="Authentic A4 Document Preview"
+                srcDoc={previewHtml}
+                className="mx-auto h-full w-full max-w-[850px] rounded border border-slate-300 bg-white shadow-lg"
+                sandbox="allow-same-origin allow-scripts"
+              />
+            </div>
+          </section>
+        )}
+
+        {/* Quick Download Catalog for All 20 Exam Sets */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {lang === 'en'
+                  ? 'All Exam Sets — Quick Direct Downloads'
+                  : 'Alle Prüfungssätze — Direkt-Downloads'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {lang === 'en'
+                  ? 'Download any individual exam set or official solution sheet in one click'
+                  : 'Jeden Prüfungssatz oder Lösungsschlüssel mit einem Klick herunterladen'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Catalog Scope Filter */}
+              <div className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-800">
+                {(['FULL_BOOKLET', 'OSD_SPRECHEN', 'SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    onClick={() => setCatalogScope(sc)}
+                    className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                      catalogScope === sc
+                        ? 'bg-white text-slate-950 shadow-xs dark:bg-slate-900 dark:text-white'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {sc === 'FULL_BOOKLET'
+                      ? lang === 'en'
+                        ? 'All 6'
+                        : 'Alle 6'
+                      : sc === 'OSD_SPRECHEN'
+                      ? 'ÖSD SPRECHEN'
+                      : sc === 'SPRECHEN'
+                      ? 'Sprechen'
+                      : lang === 'en'
+                      ? 'Answers'
+                      : 'Antworten'}
+                  </button>
+                ))}
+              </div>
+
+              {/* Search Input */}
+              <div className="relative min-w-[210px]">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  placeholder={AppStrings.searchPlaceholder(lang)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-8 pr-3 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-hidden dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {filteredCatalog.map((exam) => {
+              const isSelected = selectedExam.serialNumber === exam.serialNumber;
+              return (
+                <div
+                  key={exam.serialNumber}
+                  className={`flex flex-col justify-between rounded-xl border p-4 transition ${
+                    isSelected
+                      ? 'border-blue-500 bg-blue-50/40 dark:border-blue-600 dark:bg-blue-950/20'
+                      : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/40'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-blue-900 dark:text-amber-400">
+                        {exam.serialNumber}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                        {catalogScope === 'FULL_BOOKLET'
+                          ? exam.serialNumber.startsWith('OSD-')
+                            ? 'ÖSD A1 Sprechen'
+                            : 'Goethe A1 Sprechen'
+                          : catalogScope === 'ANSWER_KEY'
+                          ? 'Lösungen & Bewertung'
+                          : catalogScope === 'OSD_SPRECHEN'
+                          ? 'ÖSD SPRECHEN'
+                          : 'Sprechen'}
+                      </span>
+                    </div>
+                    <h4 className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white line-clamp-1">
+                      {exam.title}
+                    </h4>
+                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 line-clamp-2 min-h-[2rem]">
+                      {exam.theme}
+                    </p>
+                  </div>
+
+                  <div className="mt-3.5 flex items-center gap-1.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        selectExam(exam);
+                        downloadDirectPdf(exam, catalogScope);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-red-700 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-red-800"
+                    >
+                      <FileDown className="h-3.5 w-3.5" />
+                      <span>PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        selectExam(exam);
+                        downloadSolutionPdf(exam, catalogScope);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>{lang === 'en' ? 'Key' : 'Lösung'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        selectExam(exam);
+                        downloadDocx(exam, catalogScope);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>DOCX</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreviewFor(exam, catalogScope)}
+                      className="flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      title={lang === 'en' ? 'Open A4 Preview' : 'A4 Vorschau öffnen'}
+                      aria-label={lang === 'en' ? 'Open A4 Preview' : 'A4 Vorschau öffnen'}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+};

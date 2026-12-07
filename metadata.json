@@ -1,0 +1,6 @@
+{
+  "name": "A1 German Exams",
+  "description": "A1 German practice exams (Goethe/ÖSD/CEFR) with interactive Sprechen and ÖSD Sprechen exams, A4 PDF/DOCX export, audio playback, and AI feedback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

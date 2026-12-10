@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Archive, ArrowLeft, Home } from 'lucide-react';
+import { Archive, ArrowLeft, Home, Sparkles } from 'lucide-react';
 import { BatchModuleDownloadDialog } from './BatchModuleDownloadDialog';
 import { useExam } from '../context/ExamContext';
 import { AppStrings } from '../data/appStrings';
@@ -61,8 +61,27 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({ title, subtitle, showBack 
           </div>
         </div>
 
-        {/* Right Action: Batch Export Button & Dual Language Switcher */}
+        {/* Right Action: AI Generator, Batch Export Button & Dual Language Switcher */}
         <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            onClick={() => navigateTo('FORMAT_REPLICATION')}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition shadow-xs ${
+              currentScreen === 'FORMAT_REPLICATION'
+                ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                : 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950'
+            }`}
+            title={
+              lang === 'en'
+                ? 'AI Exam Generator Engine (Create New Exam Sets & Photos)'
+                : 'KI-Prüfungsgenerator (Neue Sätze & Fotos erstellen)'
+            }
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">
+              {lang === 'en' ? 'AI Generator' : 'KI-Generator'}
+            </span>
+          </button>
+
           <button
             onClick={() => setShowBatchModal(true)}
             className="flex items-center gap-1.5 rounded-lg border border-amber-500/70 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-300 hover:bg-amber-500 hover:text-slate-950 transition shadow-xs"

@@ -3,12 +3,12 @@ import { AppLanguage } from '../types/exam';
 export const AppStrings = {
   appTitle: (_lang: AppLanguage) => 'A1 German Exams',
   appSubtitle: (lang: AppLanguage) =>
-    lang === 'en' ? 'Goethe & ÖSD Certificate A1' : 'Goethe & ÖSD Zertifikat A1',
-  heroTitle: (_lang: AppLanguage) => 'A1 German Exams — Goethe & ÖSD',
+    lang === 'en' ? 'ÖSD Certificate A1' : 'ÖSD Zertifikat A1',
+  heroTitle: (_lang: AppLanguage) => 'A1 German Exams — ÖSD Zertifikat A1',
   heroDescription: (lang: AppLanguage) =>
     lang === 'en'
-      ? 'Master your A1 German exam with 3 Sprechen and 3 ÖSD Sprechen sets, authentic task cards, model dialogues, audio pronunciation, and printable A4 PDFs.'
-      : 'Bereiten Sie sich mit 3 Sprechen- und 3 ÖSD-Sprechen-Prüfungssätzen, Aufgabenkarten, Musterdialogen, Audio-Wiedergabe und druckfertigen A4-PDFs auf Ihre A1-Prüfung vor.',
+      ? 'Master your A1 German exam with the ÖSD Sprechen exam set, authentic task cards, model dialogues, audio pronunciation, and printable A4 PDFs.'
+      : 'Bereiten Sie sich mit dem ÖSD-Sprechen-Prüfungssatz, Aufgabenkarten, Musterdialogen, Audio-Wiedergabe und druckfertigen A4-PDFs auf Ihre A1-Prüfung vor.',
   searchPlaceholder: (lang: AppLanguage) =>
     lang === 'en' ? 'Search exam sets, topics, or serial...' : 'Prüfungssatz, Thema oder Seriennummer suchen...',
   noResultsTitle: (lang: AppLanguage) =>
@@ -17,8 +17,7 @@ export const AppStrings = {
     lang === 'en' ? 'Start Exam' : 'Prüfung starten',
   viewSolutionsBtn: (lang: AppLanguage) =>
     lang === 'en' ? 'Solutions' : 'Lösungen',
-  moduleSprechen: (lang: AppLanguage) =>
-    lang === 'en' ? 'Speaking (Sprechen)' : 'Sprechen (Goethe A1)',
+  moduleSprechen: (_lang: AppLanguage) => 'ÖSD SPRECHEN EXAMS',
   moduleOsdSprechen: (_lang: AppLanguage) => 'ÖSD SPRECHEN EXAMS',
   selectModulePrompt: (lang: AppLanguage) =>
     lang === 'en'
@@ -78,14 +77,14 @@ export const AppStrings = {
     lang === 'en' ? 'Strict Exam Timer' : 'Strenger Prüfungs-Timer',
   strictTimerDesc: (lang: AppLanguage) =>
     lang === 'en'
-      ? 'Count down official 15-minute speaking timer during simulation.'
-      : 'Zählt die offizielle 15-Minuten-Prüfungszeit während der Simulation herunter.',
+      ? 'Count down official 10-minute speaking timer during simulation.'
+      : 'Zählt die offizielle 10-Minuten-Prüfungszeit während der Simulation herunter.',
   replicatorTitle: (lang: AppLanguage) =>
     lang === 'en' ? 'Exam Format Replicator' : 'Prüfungsformat-Generator',
   replicatorSubtitle: (lang: AppLanguage) =>
     lang === 'en' ? 'Create A1 Sprechen Variations' : 'A1 Sprechen-Aufgaben generieren',
   replicatorBannerTitle: (lang: AppLanguage) =>
-    lang === 'en' ? 'Replicate Goethe / ÖSD A1 Exam Structure' : 'Goethe / ÖSD A1 Struktur replizieren',
+    lang === 'en' ? 'Replicate ÖSD A1 Exam Structure' : 'ÖSD A1 Struktur replizieren',
   replicatorBannerDesc: (lang: AppLanguage) =>
     lang === 'en'
       ? 'Paste any A1 Sprechen sample or cue card and generate a complete new A1 speaking practice set.'
@@ -131,8 +130,8 @@ export const AppStrings = {
     lang === 'en' ? 'Submit A1 Speaking Exam?' : 'A1-Sprechen-Prüfung abschließen?',
   submitDialogBody: (lang: AppLanguage) =>
     lang === 'en'
-      ? 'Your speaking responses will be evaluated using Goethe / ÖSD A1 assessment criteria.'
-      : 'Ihre mündlichen Antworten werden anhand der Goethe / ÖSD A1 Kriterien bewertet.',
+      ? 'Your speaking responses will be evaluated using ÖSD A1 assessment criteria.'
+      : 'Ihre mündlichen Antworten werden anhand der ÖSD A1 Kriterien bewertet.',
   evaluatingMsg: (lang: AppLanguage) =>
     lang === 'en' ? 'Evaluating your A1 speaking performance...' : 'Ihre A1-Leistung wird bewertet...',
   officialModelAnswerLabel: (lang: AppLanguage) =>

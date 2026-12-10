@@ -1595,7 +1595,7 @@ Datei: ${audioFileName}
 ${transcriptText}
 
 -----------------------------------------------------
-Offizielles Goethe / ÖSD Zertifikat A1 Übungsmaterial
+Offizielles ÖSD Zertifikat A1 Übungsmaterial
 `;
 
     const blob = new Blob([fullContent], { type: 'text/plain;charset=utf-8' });

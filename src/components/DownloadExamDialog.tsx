@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   BookOpen,
   CheckCircle,
@@ -9,6 +10,7 @@ import {
   FileCheck2,
   FileDown,
   FileText,
+  Loader2,
   Maximize2,
   Printer,
   RotateCcw,
@@ -40,9 +42,10 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
   onClose,
 }) => {
   const {
-    examSets,
     osdExamSets,
     settings,
+    updateSettings,
+    candidateDetails,
     downloadResult,
     dismissDownloadResult,
     downloadPdf,
@@ -56,13 +59,22 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
   const [selectedScope, setSelectedScope] = useState<ExportScope>(initialScope);
   const [activeTab, setActiveTab] = useState<'OPTIONS' | 'PREVIEW'>(initialTab);
   const [previewZoom, setPreviewZoom] = useState<number>(1.0);
+  const [includeAnswers, setIncludeAnswers] = useState<boolean>(settings.includeAnswerKeyInExport);
   const [copiedHtml, setCopiedHtml] = useState(false);
   const [showBatchModal, setShowBatchModal] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Generate authentic preview HTML
   const previewHtml = useMemo(() => {
-    return ExamExportManager.generateHtmlExport(examSet, selectedScope, settings);
-  }, [examSet, selectedScope, settings]);
+    return ExamExportManager.generateHtmlExport(
+      examSet,
+      selectedScope,
+      settings,
+      candidateDetails,
+      includeAnswers
+    );
+  }, [examSet, selectedScope, settings, candidateDetails, includeAnswers]);
 
   const applyIframeZoom = () => {
     const doc = previewIframeRef.current?.contentDocument;
@@ -75,8 +87,9 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
     if (isOpen) {
       setSelectedScope(initialScope);
       setActiveTab(initialTab);
+      setIncludeAnswers(settings.includeAnswerKeyInExport);
     }
-  }, [isOpen, initialScope, initialTab]);
+  }, [isOpen, initialScope, initialTab, settings.includeAnswerKeyInExport]);
 
   useEffect(() => {
     applyIframeZoom();
@@ -86,7 +99,26 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
 
   const handleClose = () => {
     dismissDownloadResult();
+    setExportError(null);
     onClose();
+  };
+
+  const runExport = async (actionKey: string, task: () => Promise<DownloadResult>) => {
+    if (busyAction) return;
+    setExportError(null);
+    setBusyAction(actionKey);
+    try {
+      await task();
+    } catch (err) {
+      console.error('Export failed', err);
+      setExportError(
+        lang === 'en'
+          ? 'Export failed while preparing the file. Please try again.'
+          : 'Export fehlgeschlagen. Bitte erneut versuchen.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleCopyHtml = () => {
@@ -167,6 +199,22 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
         {/* Tab 1: Export Options */}
         {activeTab === 'OPTIONS' && (
           <div className="p-5 space-y-4 overflow-y-auto flex-1">
+            {exportError && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                  <span>{exportError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExportError(null)}
+                  className="rounded p-1 hover:bg-red-100 dark:hover:bg-red-900/50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             {downloadResult && downloadResult.success ? (
               /* Success Card */
               <div className="rounded-xl border border-green-200 bg-green-50 p-4 dark:border-green-900/50 dark:bg-green-950/40">
@@ -176,7 +224,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                     {lang === 'en' ? 'Exam File Ready!' : 'Prüfungsdatei erfolgreich bereitgestellt!'}
                   </span>
                 </div>
-                <p className="mt-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                <p className="mt-2 text-xs font-semibold text-slate-800 dark:text-slate-200 break-all">
                   {downloadResult.fileName}
                 </p>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -185,7 +233,17 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                 <p className="mt-1 text-[10px] text-slate-500">
                   Format: {downloadResult.mimeType} &bull; Größe: {downloadResult.fileSizeFormatted}
                 </p>
-                <div className="mt-3 flex gap-2">
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {!downloadResult.isPrintAction && downloadResult.blobUrl && (
+                    <a
+                      href={downloadResult.blobUrl}
+                      download={downloadResult.fileName}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-800"
+                    >
+                      <Download className="h-4 w-4" />
+                      <span>{lang === 'en' ? 'Save File' : 'Datei speichern'}</span>
+                    </a>
+                  )}
                   <button
                     onClick={() => setActiveTab('PREVIEW')}
                     className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white transition hover:bg-blue-800"
@@ -226,7 +284,11 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                   </div>
                   <span className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
                     {lang === 'en'
-                      ? 'Complete Speaking Tasks (Teil 1–3) — Student Copy'
+                      ? includeAnswers
+                        ? 'Speaking Tasks (Teil 1–3) + Solutions Appendix'
+                        : 'Complete Speaking Tasks (Teil 1–3) — Student Copy'
+                      : includeAnswers
+                      ? 'Sprechen-Aufgabenheft (Teil 1–3) + Lösungen'
                       : 'Komplettes Sprechen-Aufgabenheft (Teil 1–3) — Schülerexemplar'}
                   </span>
                 </button>
@@ -234,9 +296,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                   type="button"
                   onClick={() => {
                     if (selectedScope === 'FULL_BOOKLET') {
-                      setSelectedScope(
-                        examSet.serialNumber.startsWith('OSD-') ? 'OSD_SPRECHEN' : 'SPRECHEN'
-                      );
+                      setSelectedScope('OSD_SPRECHEN');
                     }
                   }}
                   className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
@@ -252,7 +312,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                     </span>
                   </div>
                   <span className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
-                    {lang === 'en' ? 'Sprechen or ÖSD SPRECHEN EXAMS' : 'Sprechen oder ÖSD SPRECHEN EXAMS'}
+                    ÖSD SPRECHEN EXAMS
                   </span>
                 </button>
               </div>
@@ -260,8 +320,8 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
 
             {/* Sub-selector for single module */}
             {!isFullBooklet && (
-              <div className="grid grid-cols-2 gap-1.5 pt-1">
-                {(['SPRECHEN', 'OSD_SPRECHEN'] as ExamModuleType[]).map((mod) => {
+              <div className="grid grid-cols-1 gap-1.5 pt-1">
+                {(['OSD_SPRECHEN'] as ExamModuleType[]).map((mod) => {
                   const isModSelected = selectedScope === mod;
                   return (
                     <button
@@ -274,7 +334,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                           : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
-                      {mod === 'OSD_SPRECHEN' ? 'ÖSD SPRECHEN EXAMS' : 'GOETHE SPRECHEN EXAMS'}
+                      ÖSD SPRECHEN EXAMS
                     </button>
                   );
                 })}
@@ -288,8 +348,8 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                   <ShieldCheck className="h-4 w-4 text-blue-700 dark:text-blue-400" />
                   <span>
                     {lang === 'en'
-                      ? 'Authentic Goethe & ÖSD A1 Examination Standard'
-                      : 'Amtlicher Goethe & ÖSD A1 Prüfungslayout-Standard'}
+                      ? 'Authentic ÖSD A1 Examination Standard'
+                      : 'Amtlicher ÖSD A1 Prüfungslayout-Standard'}
                   </span>
                 </div>
                 <button
@@ -303,11 +363,11 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
               <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px] text-slate-700 dark:text-slate-300">
                 <div className="flex items-center gap-1">
                   <span className="text-emerald-600 font-bold">✓</span>
-                  <span>Sprechen (Teil 1–3) &amp; ÖSD A1</span>
+                  <span>ÖSD A1 Sprechen (Aufgabe 1–3)</span>
                 </div>
                 <div className="flex items-center gap-1">
                   <span className="text-emerald-600 font-bold">✓</span>
-                  <span>Aufgabenkarten, Redemittel &amp; 100-P.-Schema</span>
+                  <span>Aufgabenkarten, Bilder &amp; 75-P.-Schema</span>
                 </div>
                 <div className="flex items-center gap-1">
                   <span className="text-emerald-600 font-bold">✓</span>
@@ -320,34 +380,56 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
               </div>
             </div>
 
-            {/* Student-Ready Answer-Free Guarantee Notice */}
-            <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/60">
-              <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+            {/* Toggle: Include Separated Official Solutions & Tips Appendix */}
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3.5 py-2.5 transition hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+              <input
+                type="checkbox"
+                checked={includeAnswers}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIncludeAnswers(checked);
+                  updateSettings({ includeAnswerKeyInExport: checked });
+                }}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+              />
               <div>
                 <span className="block text-xs font-bold text-slate-800 dark:text-slate-200">
                   {lang === 'en'
-                    ? 'Student-Ready Exam Papers (No Answers Printed)'
-                    : 'Schülergerechte Prüfungsbögen (ohne Antworten)'}
+                    ? 'Include Official Solutions, Translations & High-Score Tips (Appendix)'
+                    : 'Offizielle Musterlösungen, Übersetzungen & Bewertung anhängen'}
                 </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {lang === 'en'
-                    ? 'Exam question sheets never contain solutions. Download answers & rubrics separately below.'
-                    : 'Aufgabenhefte enthalten keine Lösungen. Antwortschlüssel & Bewertung separat unten laden.'}
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  {includeAnswers
+                    ? lang === 'en'
+                      ? 'Question pages stay answer-free; bilingual solutions, phrases, 75-pt rubric & tips start on a new page.'
+                      : 'Aufgabenbögen bleiben ohne Antworten; Lösungen, Redemittel, 75-P.-Schema & Tipps folgen auf einer neuen Seite.'
+                    : lang === 'en'
+                    ? 'Student-only exam sheets without solution pages (use the separate section below for keys).'
+                    : 'Nur Prüfungsbögen ohne Lösungsanhang (Schlüssel unten separat laden).'}
                 </span>
               </div>
-            </div>
+            </label>
 
             {/* Main Download Options */}
             <div className="space-y-2 pt-1">
               {/* Option 1A: Direct Vector PDF (.pdf) */}
               <button
                 type="button"
-                onClick={() => downloadDirectPdf(examSet, selectedScope)}
-                className="group flex w-full items-center justify-between rounded-xl border border-red-200 bg-red-50/40 p-3.5 text-left transition hover:border-red-400 hover:bg-red-50 dark:border-red-900/50 dark:bg-red-950/20 dark:hover:border-red-700"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  runExport('DIRECT_PDF', () =>
+                    downloadDirectPdf(examSet, selectedScope, includeAnswers)
+                  )
+                }
+                className="group flex w-full items-center justify-between rounded-xl border border-red-200 bg-red-50/40 p-3.5 text-left transition hover:border-red-400 hover:bg-red-50 disabled:opacity-60 dark:border-red-900/50 dark:bg-red-950/20 dark:hover:border-red-700"
               >
                 <div className="flex items-center gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-600 text-white shadow-xs">
-                    <FileDown className="h-6 w-6" />
+                    {busyAction === 'DIRECT_PDF' ? (
+                      <Loader2 className="h-6 w-6 animate-spin" />
+                    ) : (
+                      <FileDown className="h-6 w-6" />
+                    )}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
@@ -360,7 +442,11 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {lang === 'en'
-                        ? 'Saves a ready-to-print vector DIN A4 PDF file directly'
+                        ? includeAnswers
+                          ? 'Saves DIN A4 exam sheets + bilingual solutions & scoring tips'
+                          : 'Saves a ready-to-print vector DIN A4 PDF file directly'
+                        : includeAnswers
+                        ? 'Speichert DIN A4 Prüfungsbogen + Musterlösungen & Tipps'
                         : 'Speichert sofort eine druckfertige DIN A4 PDF-Datei'}
                     </p>
                   </div>
@@ -385,8 +471,8 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">
                         {lang === 'en'
-                          ? 'Model dialogues, English translations & BEWERTUNG SPRECHEN (100 pt)'
-                          : 'Musterdialoge, Übersetzungen & BEWERTUNG SPRECHEN (100 P.)'}
+                          ? 'Model dialogues, English translations & BEWERTUNG SPRECHEN (75 pt)'
+                          : 'Musterdialoge, Übersetzungen & BEWERTUNG SPRECHEN (75 P.)'}
                       </p>
                     </div>
                   </div>
@@ -405,34 +491,54 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                 <div className="grid grid-cols-4 gap-1.5">
                   <button
                     type="button"
-                    onClick={() => downloadSolutionPdf(examSet, selectedScope)}
-                    className="flex items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-800"
+                    disabled={busyAction !== null}
+                    onClick={() => runExport('SOL_PDF', () => downloadSolutionPdf(examSet, selectedScope))}
+                    className="flex items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:opacity-60"
                   >
-                    <FileDown className="h-3.5 w-3.5" />
+                    {busyAction === 'SOL_PDF' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileDown className="h-3.5 w-3.5" />
+                    )}
                     <span>PDF</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadDocx(examSet, 'ANSWER_KEY')}
-                    className="flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    disabled={busyAction !== null}
+                    onClick={() => runExport('SOL_DOCX', () => downloadDocx(examSet, 'ANSWER_KEY'))}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                   >
-                    <FileText className="h-3.5 w-3.5" />
+                    {busyAction === 'SOL_DOCX' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" />
+                    )}
                     <span>DOCX</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadPdf(examSet, 'ANSWER_KEY')}
-                    className="flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    disabled={busyAction !== null}
+                    onClick={() => runExport('SOL_PRINT', () => downloadPdf(examSet, 'ANSWER_KEY'))}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                   >
-                    <Printer className="h-3.5 w-3.5" />
+                    {busyAction === 'SOL_PRINT' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Printer className="h-3.5 w-3.5" />
+                    )}
                     <span>{lang === 'en' ? 'Print' : 'Druck'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadHtml(examSet, 'ANSWER_KEY')}
-                    className="flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    disabled={busyAction !== null}
+                    onClick={() => runExport('SOL_HTML', () => downloadHtml(examSet, 'ANSWER_KEY'))}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    {busyAction === 'SOL_HTML' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
                     <span>HTML</span>
                   </button>
                 </div>
@@ -441,12 +547,19 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
               {/* Option 1C: Browser A4 Print Sheet */}
               <button
                 type="button"
-                onClick={() => downloadPdf(examSet, selectedScope)}
-                className="group flex w-full items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition hover:border-slate-400 hover:bg-slate-50 dark:border-slate-800 dark:hover:border-slate-600 dark:hover:bg-slate-800/40"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  runExport('PRINT', () => downloadPdf(examSet, selectedScope, includeAnswers))
+                }
+                className="group flex w-full items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition hover:border-slate-400 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-800 dark:hover:border-slate-600 dark:hover:bg-slate-800/40"
               >
                 <div className="flex items-center gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                    <Printer className="h-6 w-6" />
+                    {busyAction === 'PRINT' ? (
+                      <Loader2 className="h-6 w-6 animate-spin" />
+                    ) : (
+                      <Printer className="h-6 w-6" />
+                    )}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
@@ -470,12 +583,19 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
               {/* Option 2: DOCX (Word Document) */}
               <button
                 type="button"
-                onClick={() => downloadDocx(examSet, selectedScope)}
-                className="group flex w-full items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition hover:border-blue-400 hover:bg-blue-50/50 dark:border-slate-800 dark:hover:border-blue-800 dark:hover:bg-blue-950/20"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  runExport('DOCX', () => downloadDocx(examSet, selectedScope, includeAnswers))
+                }
+                className="group flex w-full items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition hover:border-blue-400 hover:bg-blue-50/50 disabled:opacity-60 dark:border-slate-800 dark:hover:border-blue-800 dark:hover:bg-blue-950/20"
               >
                 <div className="flex items-center gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400">
-                    <FileText className="h-6 w-6" />
+                    {busyAction === 'DOCX' ? (
+                      <Loader2 className="h-6 w-6 animate-spin" />
+                    ) : (
+                      <FileText className="h-6 w-6" />
+                    )}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
@@ -499,12 +619,19 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
               {/* Option 3: Standalone HTML (Print-Ready) */}
               <button
                 type="button"
-                onClick={() => downloadHtml(examSet, selectedScope)}
-                className="group flex w-full items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition hover:border-emerald-400 hover:bg-emerald-50/50 dark:border-slate-800 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/20"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  runExport('HTML', () => downloadHtml(examSet, selectedScope, includeAnswers))
+                }
+                className="group flex w-full items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition hover:border-emerald-400 hover:bg-emerald-50/50 disabled:opacity-60 dark:border-slate-800 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/20"
               >
                 <div className="flex items-center gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
-                    <Download className="h-6 w-6" />
+                    {busyAction === 'HTML' ? (
+                      <Loader2 className="h-6 w-6 animate-spin" />
+                    ) : (
+                      <Download className="h-6 w-6" />
+                    )}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
@@ -535,12 +662,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                     <div>
                       <span className="font-bold text-xs text-amber-950 dark:text-amber-200">
                         {(() => {
-                          const count =
-                            selectedScope === 'OSD_SPRECHEN'
-                              ? osdExamSets.length
-                              : selectedScope === 'SPRECHEN'
-                              ? examSets.length
-                              : examSets.length + osdExamSets.length;
+                          const count = osdExamSets.length;
                           return lang === 'en'
                             ? `Download all ${count} exams as a batch?`
                             : `Alle ${count} Prüfungen im Stapel herunterladen?`;
@@ -587,7 +709,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                 >
                   {lang === 'en' ? 'Complete Booklet' : 'Komplettheft'}
                 </button>
-                {(['SPRECHEN', 'OSD_SPRECHEN'] as ExamModuleType[]).map((mod) => (
+                {(['OSD_SPRECHEN'] as ExamModuleType[]).map((mod) => (
                   <button
                     key={mod}
                     type="button"
@@ -598,7 +720,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
-                    {mod === 'OSD_SPRECHEN' ? 'ÖSD SPRECHEN' : 'GOETHE SPRECHEN'}
+                    ÖSD SPRECHEN
                   </button>
                 ))}
                 <button
@@ -655,38 +777,68 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => downloadDirectPdf(examSet, selectedScope)}
-                  className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-red-700 whitespace-nowrap"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    runExport('DIRECT_PDF', () =>
+                      downloadDirectPdf(examSet, selectedScope, includeAnswers)
+                    )
+                  }
+                  className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-red-700 disabled:opacity-60 whitespace-nowrap"
                   title="PDF direkt herunterladen"
                 >
-                  <FileDown className="h-3.5 w-3.5" />
+                  {busyAction === 'DIRECT_PDF' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileDown className="h-3.5 w-3.5" />
+                  )}
                   <span>{lang === 'en' ? 'Download PDF' : 'PDF laden'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadPdf(examSet, selectedScope)}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    runExport('PRINT', () => downloadPdf(examSet, selectedScope, includeAnswers))
+                  }
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
                   title="A4 PDF drucken / als PDF speichern"
                 >
-                  <Printer className="h-3.5 w-3.5" />
+                  {busyAction === 'PRINT' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Printer className="h-3.5 w-3.5" />
+                  )}
                   <span>{lang === 'en' ? 'Print' : 'Drucken'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadDocx(examSet, selectedScope)}
-                  className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-blue-800 whitespace-nowrap"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    runExport('DOCX', () => downloadDocx(examSet, selectedScope, includeAnswers))
+                  }
+                  className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
                   title="Word DOCX herunterladen"
                 >
-                  <FileText className="h-3.5 w-3.5" />
+                  {busyAction === 'DOCX' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5" />
+                  )}
                   <span>DOCX</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadHtml(examSet, selectedScope)}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    runExport('HTML', () => downloadHtml(examSet, selectedScope, includeAnswers))
+                  }
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
                   title="HTML-Datei herunterladen"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  {busyAction === 'HTML' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
                   <span>HTML</span>
                 </button>
                 <button
@@ -711,7 +863,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                 <iframe
                   ref={previewIframeRef}
                   onLoad={applyIframeZoom}
-                  title="Authentic Goethe/ÖSD Exam Preview"
+                  title="Authentic ÖSD A1 Exam Preview"
                   srcDoc={previewHtml}
                   className="w-full h-full border-0 bg-white"
                   sandbox="allow-same-origin allow-scripts"
@@ -725,7 +877,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
         <div className="flex items-center justify-between border-t border-slate-100 p-3 sm:px-5 dark:border-slate-800 shrink-0 bg-slate-50 dark:bg-slate-900/80">
           <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
             <span className="font-semibold text-slate-700 dark:text-slate-300">Norm:</span>
-            <span>Goethe-Institut &bull; ÖSD Zertifikat A1</span>
+            <span>ÖSD Zertifikat A1</span>
           </div>
           <button
             type="button"

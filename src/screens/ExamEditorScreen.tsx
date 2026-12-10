@@ -15,6 +15,7 @@ import {
   Printer,
   RotateCcw,
   Save,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import { A4LiveExamEditor } from '../components/A4LiveExamEditor';
@@ -41,10 +42,10 @@ export const ExamEditorScreen: React.FC = () => {
   const lang = settings.appLanguage;
 
   const [selectedSerial, setSelectedSerial] = useState<string>(
-    examSets[0]?.serialNumber || 'DE-A1-SP-01'
+    examSets[0]?.serialNumber || 'OSD-A1-SP-01'
   );
   const [activeModuleTab, setActiveModuleTab] = useState<
-    'A4_LIVE' | 'META' | 'SPRECHEN' | 'JSON'
+    'A4_LIVE' | 'META' | 'OSD_SPRECHEN' | 'JSON'
   >('A4_LIVE');
   const [activePartIndex, setActivePartIndex] = useState(0);
 
@@ -107,8 +108,7 @@ export const ExamEditorScreen: React.FC = () => {
   };
 
   const handleCreateNew = () => {
-    const board = editingExam.serialNumber.startsWith('OSD-') ? 'OSD' : 'GOETHE';
-    const newExam = createNewExamSet(board);
+    const newExam = createNewExamSet();
     setSelectedSerial(newExam.serialNumber);
     setEditingExam(JSON.parse(JSON.stringify(newExam)));
     setActiveModuleTab('META');
@@ -214,10 +214,7 @@ export const ExamEditorScreen: React.FC = () => {
             <button
               onClick={() => {
                 handleSave();
-                const activeMod: ExamModuleType = editingExam.serialNumber.startsWith('OSD-')
-                  ? 'OSD_SPRECHEN'
-                  : 'SPRECHEN';
-                startExam(editingExam, activeMod);
+                startExam(editingExam, 'OSD_SPRECHEN');
               }}
               className="hidden sm:flex items-center gap-1 rounded-xl bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800 transition"
               title="Prüfung jetzt interaktiv im Runner starten"
@@ -270,6 +267,14 @@ export const ExamEditorScreen: React.FC = () => {
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Zurücksetzen</span>
+              </button>
+              <button
+                onClick={() => navigateTo('FORMAT_REPLICATION')}
+                className="flex items-center gap-1.5 rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 shadow-sm"
+                title="KI-Prüfungsgenerator mit 4:3 Bildern öffnen"
+              >
+                <Sparkles className="h-4 w-4 text-emerald-300" />
+                <span>{lang === 'en' ? 'AI Generator' : 'KI-Generator'}</span>
               </button>
               <button
                 onClick={handleCreateNew}
@@ -327,7 +332,7 @@ export const ExamEditorScreen: React.FC = () => {
               isSpecial: true,
             },
             { id: 'META' as const, label: 'Metadaten & Info', icon: Info },
-            { id: 'SPRECHEN' as const, label: 'Sprechen (3 Teile)', icon: MessageSquare },
+            { id: 'OSD_SPRECHEN' as const, label: 'ÖSD Sprechen (3 Aufgaben)', icon: MessageSquare },
             { id: 'JSON' as const, label: 'JSON Code', icon: FileDown },
           ].map((tab) => {
             const isActive = activeModuleTab === tab.id;
@@ -468,8 +473,8 @@ export const ExamEditorScreen: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 3: SPRECHEN (Speaking) */}
-        {activeModuleTab === 'SPRECHEN' && (
+        {/* TAB 3: ÖSD SPRECHEN (Speaking) */}
+        {activeModuleTab === 'OSD_SPRECHEN' && (
           <div className="space-y-4">
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {editingExam.sprechenTeile.map((teil, idx) => (
@@ -677,8 +682,8 @@ export const ExamEditorScreen: React.FC = () => {
             </div>
             <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {lang === 'en'
-                ? `Reset "${editingExam.title}" to original Goethe/ÖSD default content? All custom edits will be reverted.`
-                : `Möchten Sie "${editingExam.title}" auf den ursprünglichen Modellinhalt zurücksetzen? Alle individuellen Änderungen gehen verloren.`}
+                ? `Reset "${editingExam.title}" to original ÖSD A1 default content? All custom edits will be reverted.`
+                : `Möchten Sie "${editingExam.title}" auf den ursprünglichen ÖSD-Modellinhalt zurücksetzen? Alle individuellen Änderungen gehen verloren.`}
             </p>
             <div className="mt-6 flex justify-end gap-2.5">
               <button

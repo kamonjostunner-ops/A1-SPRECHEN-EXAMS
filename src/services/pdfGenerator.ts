@@ -1,12 +1,18 @@
 import { jsPDF } from 'jspdf';
 import {
-  getTeil2TopicLabel,
-  SPRECHEN_FOLIEN,
+  OSD_ANSWER_KEY_TIPS_EN,
   SPRECHEN_OVERVIEW_ROWS,
   SPRECHEN_RUBRIC_ROWS,
   SPRECHEN_TIMING,
 } from '../data/sprechenSpec';
-import { AppExamSettings, ExamSet, ExportScope } from '../types/exam';
+import { AppExamSettings, CandidateDetails, ExamSet, ExportScope } from '../types/exam';
+import {
+  pairDialogueLines,
+  pairPictureQuestionAnswers,
+  pairTopicAnswers,
+  splitAnswerBlocksByPictures,
+} from '../utils/osdAnswerHelpers';
+import { getCachedOsdImage, OSD_ASSET_PATHS } from './osdImageCache';
 
 interface OsdFooterMeta {
   versionCode: string;
@@ -80,15 +86,15 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.2);
     doc.setTextColor(255, 255, 255);
-    doc.text(`Goethe-Zertifikat A1 / ÖSD A1 · ${moduleTitle}`, barX + barW / 2, barY + 5.4, {
+    doc.text(`ÖSD Zertifikat A1 · ${moduleTitle}`, barX + barW / 2, barY + 5.4, {
       align: 'center',
     });
 
-    // Right: GOETHE-INSTITUT + ZERTIFIZIERT · CEFR A1
+    // Right: ÖSD ZERTIFIKAT A1 + ZERTIFIZIERT · CEFR A1
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.setTextColor(15, 23, 42);
-    doc.text('GOETHE-INSTITUT', this.MARGIN_RIGHT, 18.2, { align: 'right' });
+    doc.text('ÖSD ZERTIFIKAT A1', this.MARGIN_RIGHT, 18.2, { align: 'right' });
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
@@ -129,6 +135,71 @@ export class PdfGenerator {
     doc.setTextColor(255, 255, 255);
     doc.text(title, this.MARGIN_LEFT + 3.5, y + 5.1);
     return y + headerH;
+  }
+
+  /**
+   * Draws solid straight-border light-gray Aufgabe banner bar
+   */
+  private static drawDottedAufgabeBanner(
+    doc: jsPDF,
+    y: number,
+    title: string,
+    rightLabel?: string
+  ): number {
+    const bannerH = 8.2;
+    doc.setFillColor(241, 245, 249);
+    doc.rect(this.MARGIN_LEFT, y, this.USABLE_WIDTH, bannerH, 'F');
+
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(0.45);
+    doc.rect(this.MARGIN_LEFT, y, this.USABLE_WIDTH, bannerH, 'S');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.4);
+    doc.setTextColor(15, 23, 42);
+    doc.text(title, this.MARGIN_LEFT + 3.5, y + 5.6);
+
+    if (rightLabel) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.4);
+      doc.setTextColor(71, 85, 105);
+      doc.text(rightLabel, this.MARGIN_RIGHT - 3.5, y + 5.6, { align: 'right' });
+    }
+
+    return y + bannerH;
+  }
+
+  /**
+   * Draws Situation prose with bold "Situation:" prefix matching PDF
+   */
+  private static drawSituationProse(
+    doc: jsPDF,
+    x: number,
+    y: number,
+    maxW: number,
+    text: string
+  ): number {
+    const trimmed = text.trim();
+    const hasPrefix = /^Situation:/i.test(trimmed);
+    if (hasPrefix) {
+      const rest = trimmed.replace(/^Situation:\s*/i, '');
+      const fullLines = doc.splitTextToSize(`Situation: ${rest}`, maxW);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.2);
+      doc.setTextColor(30, 41, 59);
+      doc.text(fullLines, x, y);
+      // Overlay bold "Situation:" cleanly on line 1
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(15, 23, 42);
+      doc.text('Situation:', x, y);
+      return y + fullLines.length * 4.5;
+    }
+    const lines = doc.splitTextToSize(trimmed, maxW);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.2);
+    doc.setTextColor(30, 41, 59);
+    doc.text(lines, x, y);
+    return y + lines.length * 4.5;
   }
 
   /**
@@ -173,7 +244,7 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(148, 163, 184);
-    doc.text(`Goethe-Institut / ÖSD Zertifikat A1 • ${serial}`, this.MARGIN_LEFT, 292);
+    doc.text(`ÖSD Zertifikat A1 • ${serial}`, this.MARGIN_LEFT, 292);
     doc.text(`Seite ${pageNum} von ${totalPages}`, this.MARGIN_RIGHT - 18, 292);
   }
 
@@ -187,14 +258,23 @@ export class PdfGenerator {
     count: number,
     boxSize: number = 4.6,
     gap: number = 1.0,
-    separatorIndices: number[] = []
+    separatorIndices: number[] = [],
+    fillText: string = ''
   ): void {
     let cx = x;
+    const cleanChars = fillText.replace(/[^0-9A-Za-z]/g, '');
     doc.setDrawColor(15, 23, 42);
     doc.setLineWidth(0.32);
     for (let i = 0; i < count; i++) {
       doc.setFillColor(255, 255, 255);
       doc.rect(cx, y, boxSize, boxSize + 0.6, 'FD');
+      const ch = cleanChars[i];
+      if (ch) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(ch, cx + boxSize / 2, y + boxSize - 0.6, { align: 'center' });
+      }
       cx += boxSize + gap;
       if (separatorIndices.includes(i)) {
         doc.setFont('helvetica', 'bold');
@@ -207,6 +287,93 @@ export class PdfGenerator {
   }
 
   /**
+   * Draws a cached ÖSD image fitted cleanly inside (maxW, maxH) preserving aspect ratio
+   */
+  private static drawFittedImage(
+    doc: jsPDF,
+    url: string,
+    x: number,
+    y: number,
+    maxW: number,
+    maxH: number,
+    centerX: boolean = true,
+    centerY: boolean = false
+  ): number {
+    const img = getCachedOsdImage(url);
+    if (!img || !img.width || !img.height) return 0;
+    const ratio = img.width / img.height;
+    let drawW = maxW;
+    let drawH = drawW / ratio;
+    if (drawH > maxH) {
+      drawH = maxH;
+      drawW = drawH * ratio;
+    }
+    const drawX = centerX ? x + (maxW - drawW) / 2 : x;
+    const drawY = centerY ? y + (maxH - drawH) / 2 : y;
+    doc.addImage(img.dataUrl, img.format, drawX, drawY, drawW, drawH);
+    return drawH;
+  }
+
+  /**
+   * Draws the gray pill bar with mouth icon + Sprechen header row (without Name field)
+   */
+  private static drawSprechenCandidateStrip(
+    doc: jsPDF,
+    y: number,
+    _exam: ExamSet,
+    _candidateDetails?: CandidateDetails,
+    rightTopLabel: string = 'insgesamt ca. 10 Minuten, max. 25 Punkte'
+  ): number {
+    // Gray pill bar (left ~82mm)
+    const pillW = 82;
+    const pillH = 7.8;
+    doc.setFillColor(226, 232, 240);
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(this.MARGIN_LEFT, y + 1.2, pillW, pillH, 1.5, 1.5, 'FD');
+
+    const icon = getCachedOsdImage(OSD_ASSET_PATHS.sprechenIcon);
+    if (icon && icon.width && icon.height) {
+      const ovalW = 13;
+      const ovalH = 9.5;
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(100, 116, 139);
+      doc.setLineWidth(0.32);
+      doc.roundedRect(this.MARGIN_LEFT + 2.5, y + 0.3, ovalW, ovalH, 4.5, 4.5, 'FD');
+
+      const ratio = icon.width / icon.height;
+      let iW = ovalW - 3;
+      let iH = iW / ratio;
+      if (iH > ovalH - 2) {
+        iH = ovalH - 2;
+        iW = iH * ratio;
+      }
+      doc.addImage(
+        icon.dataUrl,
+        icon.format,
+        this.MARGIN_LEFT + 2.5 + (ovalW - iW) / 2,
+        y + 0.3 + (ovalH - iH) / 2,
+        iW,
+        iH
+      );
+    }
+
+    // Bold "Sprechen" left + duration/points right
+    const row2Y = y + 15.2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Sprechen', this.MARGIN_LEFT, row2Y);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(30, 41, 59);
+    doc.text(rightTopLabel, this.MARGIN_RIGHT, row2Y, { align: 'right' });
+
+    return row2Y + 4.5;
+  }
+
+  /**
    * Renders Page 1: Minimalistic & Logical Merged Cover Sheet
    * (Titelblatt + Teilnehmerdaten + Prüfungshinweise + Prüfungsübersicht + Öffnungshinweis).
    */
@@ -215,7 +382,8 @@ export class PdfGenerator {
     exam: ExamSet,
     scope: ExportScope,
     setIndex: number = 1,
-    footerMap?: Map<number, OsdFooterMeta>
+    footerMap?: Map<number, OsdFooterMeta>,
+    candidateDetails?: CandidateDetails
   ): void {
     const scopeModuleLabel =
       scope === 'OSD_SPRECHEN'
@@ -241,22 +409,23 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(255, 255, 255);
-    doc.text('GOETHE-ZERTIFIKAT A1 / ÖSD ZERTIFIKAT A1', this.MARGIN_LEFT + 5, y + 6.8);
+    doc.text('ÖSD ZERTIFIKAT A1 — SPRECHEN', this.MARGIN_LEFT + 5, y + 6.8);
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.2);
-    doc.setTextColor(245, 158, 11);
-    doc.text(
-      `${scopeModuleLabel}  ·  ${exam.serialNumber}  ·  Thema: ${exam.theme}`,
-      this.MARGIN_LEFT + 5,
-      y + 12.8
-    );
-
-    // Compact right A1 seal box
+    // Compact right A1 seal box geometry
     const badgeW = 19;
     const badgeH = 11.4;
     const badgeX = this.MARGIN_RIGHT - badgeW - 3.5;
     const badgeY = y + 2.8;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.0);
+    doc.setTextColor(245, 158, 11);
+    const metaMaxW = badgeX - (this.MARGIN_LEFT + 5) - 4;
+    const rawMetaLine = `${scopeModuleLabel}  ·  ${exam.serialNumber}  ·  Thema: ${exam.theme}`;
+    const metaLines = doc.splitTextToSize(rawMetaLine, metaMaxW);
+    doc.text(metaLines[0] || rawMetaLine, this.MARGIN_LEFT + 5, y + 12.8);
+
+    // Compact right A1 seal box
     doc.setDrawColor(245, 158, 11);
     doc.setLineWidth(0.45);
     doc.rect(badgeX, badgeY, badgeW, badgeH);
@@ -287,6 +456,18 @@ export class PdfGenerator {
     doc.setTextColor(51, 65, 85);
     doc.text('Familienname / Nachname:', this.MARGIN_LEFT + 4, cy);
     doc.text('Vorname(n):', midX + 4, cy);
+    if (candidateDetails?.lastName) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(15, 23, 42);
+      doc.text(candidateDetails.lastName.slice(0, 34), this.MARGIN_LEFT + 4, cy + 4.7);
+    }
+    if (candidateDetails?.firstName) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(15, 23, 42);
+      doc.text(candidateDetails.firstName.slice(0, 34), midX + 4, cy + 4.7);
+    }
     doc.setDrawColor(100, 116, 139);
     doc.setLineWidth(0.28);
     doc.line(this.MARGIN_LEFT + 4, cy + 5.8, midX - 5, cy + 5.8);
@@ -302,8 +483,26 @@ export class PdfGenerator {
     doc.setTextColor(51, 65, 85);
     doc.text('Teilnehmernummer (ID):', this.MARGIN_LEFT + 4, cy + 1.8);
     doc.text('Geburtsdatum (TT.MM.JJJJ):', midX + 4, cy + 1.8);
-    this.drawCharBoxes(doc, this.MARGIN_LEFT + 4, cy + 3.4, 8, 4.4, 1.0);
-    this.drawCharBoxes(doc, midX + 4, cy + 3.4, 8, 4.4, 0.9, [1, 3]);
+    this.drawCharBoxes(
+      doc,
+      this.MARGIN_LEFT + 4,
+      cy + 3.4,
+      8,
+      4.4,
+      1.0,
+      [],
+      candidateDetails?.candidateId || ''
+    );
+    this.drawCharBoxes(
+      doc,
+      midX + 4,
+      cy + 3.4,
+      8,
+      4.4,
+      0.9,
+      [1, 3],
+      candidateDetails?.birthDate || ''
+    );
     cy += 12.2;
 
     doc.setDrawColor(226, 232, 240);
@@ -315,6 +514,15 @@ export class PdfGenerator {
     doc.setTextColor(51, 65, 85);
     doc.text('Prüfungszentrum / Prüfungsdatum:', this.MARGIN_LEFT + 4, cy + 1.8);
     doc.text('Unterschrift Teilnehmer/-in:', midX + 4, cy + 1.8);
+    const centerAndDate = [candidateDetails?.examCenter, candidateDetails?.examDate]
+      .filter(Boolean)
+      .join(' · ');
+    if (centerAndDate) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(15, 23, 42);
+      doc.text(centerAndDate.slice(0, 38), this.MARGIN_LEFT + 4, cy + 6.4);
+    }
     doc.setDrawColor(100, 116, 139);
     doc.setLineWidth(0.28);
     doc.line(this.MARGIN_LEFT + 4, cy + 7.5, midX - 5, cy + 7.5);
@@ -342,7 +550,7 @@ export class PdfGenerator {
     const summaryCols = [
       {
         label: 'ARBEITSZEIT',
-        val: `ca. ${SPRECHEN_TIMING.examMinutes} Minuten (3 Aufgaben / Teile)`,
+        val: `insgesamt ca. ${SPRECHEN_TIMING.examMinutes} Minuten (Aufgabe 1–3)`,
       },
       {
         label: 'BEWERTUNG & ZIEL',
@@ -359,7 +567,7 @@ export class PdfGenerator {
       doc.setFontSize(6.6);
       doc.setTextColor(100, 116, 139);
       doc.text(mc.label, mx, y + 4.8);
-      doc.setFontSize(7.8);
+      doc.setFontSize(7.6);
       doc.setTextColor(15, 23, 42);
       doc.text(mc.val, mx, y + 10.2);
     });
@@ -376,8 +584,8 @@ export class PdfGenerator {
     let regY = y + 10.5;
 
     const conciseRules = [
-      'Prüfungsformat A1: Die mündliche Prüfung umfasst 3 Teile (Sich vorstellen, Informationen erfragen/geben bzw. Bildimpuls, Bitten/Planen).',
-      'Vortragsweise: Sprechen Sie freundlich, deutlich und in vollständigen, einfachen A1-Sätzen mit Ihrer Partnerin / Ihrem Partner.',
+      'Prüfungsformat ÖSD A1: Aufgabe 1 (Sich vorstellen — 4 Themen aus 6 wählen), Aufgabe 2 (Situationen beschreiben — 1 aus 3 Bildern), Aufgabe 3 (Miteinander sprechen — Alltagssituation).',
+      'Vortragsweise: Sprechen Sie freundlich, deutlich und in vollständigen, einfachen A1-Sätzen mit Ihrer Gesprächspartnerin / Ihrem Gesprächspartner.',
       'Reglement: Wörterbücher, Mobiltelefone, Smartwatches und sonstige elektronische Geräte sind nicht gestattet.',
     ];
 
@@ -510,14 +718,15 @@ export class PdfGenerator {
   }
 
   /**
-   * Renders Official ÖSD / Goethe A1 Sprechen Module Tasks (student-ready, no model answers)
+   * Renders Official ÖSD Zertifikat A1 Sprechen Question Pages (strictly separated from Answers & Rubric)
    */
   private static renderSprechen(
     doc: jsPDF,
     exam: ExamSet,
     _includeAnswers: boolean,
     _setIndex: number = 1,
-    footerMap?: Map<number, OsdFooterMeta>
+    footerMap?: Map<number, OsdFooterMeta>,
+    candidateDetails?: CandidateDetails
   ): void {
     const recordFooter = (centerNote: string) => {
       if (footerMap) {
@@ -529,421 +738,207 @@ export class PdfGenerator {
       }
     };
 
+    // =========================================================================
+    // SPRECHEN PAGE 2: AUFGABE 1 — ÜBER ETWAS SPRECHEN (SICH VORSTELLEN)
+    // =========================================================================
     const teil1 = exam.sprechenTeile[0];
     let y = this.drawOsdSprechenMasthead(
       doc,
-      `${(teil1?.title || 'TEIL 1: SICH VORSTELLEN').toUpperCase()} · ${exam.serialNumber}`
+      `${(teil1?.title || 'AUFGABE 1 | ÜBER ETWAS SPRECHEN (SICH VORSTELLEN)').toUpperCase()} · ${exam.serialNumber}`
+    );
+
+    // Authentic PDF Gray Pill Strip + Mouth Icon + Name Line + "Sprechen" Row
+    y = this.drawSprechenCandidateStrip(
+      doc,
+      y,
+      exam,
+      candidateDetails,
+      'insgesamt ca. 10 Minuten, max. 25 Punkte'
     );
 
     if (teil1) {
-      const cardStartY = y;
-      let cy =
-        this.drawDarkCardHeader(
-          doc,
-          y,
-          `${teil1.title.toUpperCase()} (ca. ${teil1.durationMinutes} Min. · max. 30 Punkte)`
-        ) + 6;
+      y = this.drawDottedAufgabeBanner(doc, y, teil1.title) + 6;
+      y = this.drawSituationProse(doc, this.MARGIN_LEFT, y, this.USABLE_WIDTH, teil1.instruction) + 5;
 
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.8);
-      doc.setTextColor(15, 23, 42);
-      doc.text('SITUATION & KONTEXT:', this.MARGIN_LEFT + 4.5, cy);
-      cy += 4.5;
-
-      const pLines = doc.splitTextToSize(teil1.promptContent, this.USABLE_WIDTH - 9);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(30, 41, 59);
-      doc.text(pLines, this.MARGIN_LEFT + 4.5, cy);
-      cy += pLines.length * 4 + 4.5;
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.8);
-      doc.setTextColor(15, 23, 42);
-      doc.text(
-        'PLANUNGSPUNKTE (LEITPUNKTE) – Alle Punkte gemeinsam besprechen:',
-        this.MARGIN_LEFT + 4.5,
-        cy
+      const a1ImgUrl = teil1.images?.[0]?.imageUrl || OSD_ASSET_PATHS.aufgabe1Bubbles;
+      const frameY = y;
+      const drawnH = this.drawFittedImage(
+        doc,
+        a1ImgUrl,
+        this.MARGIN_LEFT + 6,
+        frameY + 4,
+        this.USABLE_WIDTH - 12,
+        106,
+        true
       );
-      cy += 5.5;
-
-      teil1.bulletPoints.forEach((bp, idx) => {
-        // Circular dark number badge
-        const badgeX = this.MARGIN_LEFT + 6.5;
-        const badgeY = cy - 1.1;
-        doc.setFillColor(15, 23, 42);
-        doc.circle(badgeX, badgeY, 2.0, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7);
-        doc.setTextColor(255, 255, 255);
-        doc.text(String(idx + 1), badgeX, badgeY + 0.85, { align: 'center' });
-
-        const bpLines = doc.splitTextToSize(bp, this.USABLE_WIDTH - 16);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.3);
-        doc.setTextColor(15, 23, 42);
-        doc.text(bpLines, this.MARGIN_LEFT + 11, cy);
-        cy += bpLines.length * 4 + 2.2;
-      });
-
-      cy += 2;
-      doc.setDrawColor(226, 232, 240);
-      doc.setLineWidth(0.25);
-      doc.line(this.MARGIN_LEFT + 4.5, cy, this.MARGIN_RIGHT - 4.5, cy);
-      cy += 4.5;
-
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(7.6);
-      doc.setTextColor(71, 85, 105);
-      const hintLines = doc.splitTextToSize(
-        `Hinweis: ${teil1.instruction} Machen Sie konkrete Vorschläge, begründen Sie Ihre Ideen und gehen Sie auf Ihre Gesprächspartnerin / Ihren Gesprächspartner ein.`,
-        this.USABLE_WIDTH - 9
-      );
-      doc.text(hintLines, this.MARGIN_LEFT + 4.5, cy);
-      cy += hintLines.length * 3.6 + 3;
-
-      doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.45);
-      doc.rect(this.MARGIN_LEFT, cardStartY, this.USABLE_WIDTH, cy - cardStartY);
-      y = cy + 7;
-
-      // Preparation Notes Box for Teil 1 (Stichpunkte during 15 Min. prep)
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.2);
-      doc.setTextColor(15, 23, 42);
-      doc.text(
-        'VORBEREITUNGSNOTIZEN TEIL 1 (15 Min. Vorbereitungszeit — nur Stichpunkte):',
-        this.MARGIN_LEFT,
-        y
-      );
-      y += 3;
-
-      const noteRowH = 9.5;
-      const availNoteH = Math.max(85, 276 - y);
-      const noteRows = Math.max(10, Math.min(15, Math.floor(availNoteH / noteRowH)));
-      const noteBoxH = noteRows * noteRowH;
-      doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.4);
-      doc.rect(this.MARGIN_LEFT, y, this.USABLE_WIDTH, noteBoxH);
-      for (let r = 1; r <= noteRows; r++) {
-        const ry = y + r * noteRowH;
-        if (r < noteRows) {
-          doc.setDrawColor(203, 213, 225);
-          doc.setLineWidth(0.2);
-          doc.line(this.MARGIN_LEFT, ry, this.MARGIN_RIGHT, ry);
-        }
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.4);
-        doc.setTextColor(148, 163, 184);
-        doc.text(String(r), this.MARGIN_LEFT + 3.5, ry - 3.2);
+      if (drawnH > 0) {
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(this.MARGIN_LEFT, frameY, this.USABLE_WIDTH, drawnH + 8, 3.5, 3.5, 'S');
+        y = frameY + drawnH + 14;
       }
-      y += noteBoxH + 5;
+
+      if (teil1.bulletPoints && teil1.bulletPoints.length > 0) {
+        teil1.bulletPoints.forEach((bp) => {
+          const bpLines = doc.splitTextToSize(`• ${bp}`, this.USABLE_WIDTH - 8);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(9);
+          doc.setTextColor(30, 41, 59);
+          doc.text(bpLines, this.MARGIN_LEFT + 4, y);
+          y += bpLines.length * 4.2 + 1.5;
+        });
+        y += 3;
+      }
     }
 
-    recordFooter('Ende von Teil 1');
+    recordFooter('Aufgabe 1 · Aufgabenbogen');
 
     // =========================================================================
-    // SPRECHEN PAGE 3: TEIL 2 — EIN THEMA PRÄSENTIEREN (5 FOLIEN)
+    // SPRECHEN PAGE 3: AUFGABE 2 — ÜBER ETWAS SPRECHEN (SITUATIONEN BESCHREIBEN)
     // =========================================================================
     const teil2 = exam.sprechenTeile[1];
     doc.addPage();
     y = this.drawOsdSprechenMasthead(
       doc,
-      `${(teil2?.title || 'TEIL 2: INFORMATIONEN').toUpperCase()} · ${exam.serialNumber}`
+      `${(teil2?.title || 'AUFGABE 2 | SITUATIONEN BESCHREIBEN').toUpperCase()} · ${exam.serialNumber}`
     );
 
     if (teil2) {
-      const card2StartY = y;
-      let c2y =
-        this.drawDarkCardHeader(
-          doc,
-          y,
-          `${teil2.title.toUpperCase()} (ca. ${teil2.durationMinutes} Min. · max. 35 Punkte)`
-        ) + 5;
+      y = this.drawDottedAufgabeBanner(doc, y, teil2.title, 'insgesamt 25 Punkte') + 6;
+      y = this.drawSituationProse(doc, this.MARGIN_LEFT, y, this.USABLE_WIDTH, teil2.instruction) + 3;
 
-      // Inset Theme Choice Bar (mirroring PDF Page 3/4 inset gray box)
-      doc.setFillColor(248, 250, 252);
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.3);
-      const themeBoxH = 23;
-      doc.rect(this.MARGIN_LEFT + 4, c2y, this.USABLE_WIDTH - 8, themeBoxH, 'FD');
+      // 4 Bullet Questions (exact PDF Page 11 layout)
+      teil2.bulletPoints.forEach((bp) => {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.2);
+        doc.setTextColor(15, 23, 42);
+        doc.text(`•  ${bp}`, this.MARGIN_LEFT + 6, y);
+        y += 5.0;
+      });
+      y += 4;
 
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.8);
-      doc.setTextColor(15, 23, 42);
-      doc.text('THEMENWAHL (Wählen Sie Thema A oder Thema B für Ihre Präsentation):', this.MARGIN_LEFT + 7.5, c2y + 4.8);
+      // PDF Page 11 2+1 Grid with Square Dark-Gray Corner Tabs & Zero Spoiler Captions
+      const pics =
+        teil2.images && teil2.images.length > 0
+          ? teil2.images
+          : [
+              { id: 'b1', number: 1, label: 'Bild 1', imageUrl: OSD_ASSET_PATHS.aufgabe2Bild1 },
+              { id: 'b2', number: 2, label: 'Bild 2', imageUrl: OSD_ASSET_PATHS.aufgabe2Bild2 },
+              { id: 'b3', number: 3, label: 'Bild 3', imageUrl: OSD_ASSET_PATHS.aufgabe2Bild3 },
+            ];
 
-      const teil2Topic = getTeil2TopicLabel(teil2, exam.theme);
+      const colGap = 10;
+      const rowGap = 7;
+      const cardW = (this.USABLE_WIDTH - colGap) / 2;
+      const tabSize = 6.2;
+      const imgFrameH = 60;
 
-      // Checkbox A (full width row so long topic titles never overlap)
-      doc.setDrawColor(15, 23, 42);
-      doc.rect(this.MARGIN_LEFT + 7.5, c2y + 7.6, 3, 3);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.1);
-      const themaALines = doc.splitTextToSize(`Thema A: ${teil2Topic}`, this.USABLE_WIDTH - 20);
-      doc.text(themaALines[0] || `Thema A: ${teil2Topic}`, this.MARGIN_LEFT + 12.5, c2y + 10.2);
+      pics.slice(0, 3).forEach((pic, pIdx) => {
+        const col = pIdx % 2;
+        const row = Math.floor(pIdx / 2);
+        const px = this.MARGIN_LEFT + col * (cardW + colGap);
+        const py = y + row * (tabSize + imgFrameH + rowGap);
 
-      // Checkbox B
-      doc.rect(this.MARGIN_LEFT + 7.5, c2y + 12.6, 3, 3);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.0);
-      doc.text('Thema B: Alltag & Gesellschaft (Alternativthema)', this.MARGIN_LEFT + 12.5, c2y + 15.2);
-
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(7.2);
-      doc.setTextColor(71, 85, 105);
-      const t2Instr = doc.splitTextToSize(teil2.promptContent, this.USABLE_WIDTH - 15);
-      doc.text(t2Instr[0] || teil2.instruction, this.MARGIN_LEFT + 7.5, c2y + 20.4);
-
-      c2y += themeBoxH + 4;
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.8);
-      doc.setTextColor(15, 23, 42);
-      doc.text(
-        'STRUKTUR DER PRÄSENTATION (5 FOLIEN) – Bereiten Sie zu jeder Folie kurze Stichpunkte vor:',
-        this.MARGIN_LEFT + 4,
-        c2y
-      );
-      c2y += 4;
-
-      // 5 Presentation Slide Cards (Folien 1-5) with 3 generous ruled writing lines each
-      SPRECHEN_FOLIEN.forEach((folie) => {
-        const slideH = 37;
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(15, 23, 42);
-        doc.setLineWidth(0.35);
-        doc.rect(this.MARGIN_LEFT + 4, c2y, this.USABLE_WIDTH - 8, slideH, 'FD');
-
-        // Slide top header bar (#F1F5F9)
-        doc.setFillColor(241, 245, 249);
-        doc.rect(this.MARGIN_LEFT + 4, c2y, this.USABLE_WIDTH - 8, 6.6, 'F');
-        doc.setDrawColor(203, 213, 225);
-        doc.line(this.MARGIN_LEFT + 4, c2y + 6.6, this.MARGIN_RIGHT - 4, c2y + 6.6);
-
-        // Dark slide badge
-        doc.setFillColor(15, 23, 42);
-        doc.circle(this.MARGIN_LEFT + 8.5, c2y + 3.3, 1.9, 'F');
+        // Dark-gray square corner number tab flush above top-left corner
+        doc.setFillColor(82, 82, 82);
+        doc.rect(px, py, tabSize, tabSize, 'F');
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.8);
+        doc.setFontSize(9);
         doc.setTextColor(255, 255, 255);
-        doc.text(String(folie.folieNumber), this.MARGIN_LEFT + 8.5, c2y + 4.1, {
+        doc.text(String(pic.number || pIdx + 1), px + tabSize / 2, py + 4.4, {
           align: 'center',
         });
 
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.1);
-        doc.setTextColor(15, 23, 42);
-        doc.text(folie.title, this.MARGIN_LEFT + 13, c2y + 4.5);
-
-        // Prompt cue
-        doc.setFont('helvetica', 'italic');
-        doc.setFontSize(7.3);
-        doc.setTextColor(71, 85, 105);
-        doc.text(folie.cue, this.MARGIN_LEFT + 7.5, c2y + 11.1);
-
-        // Three spacious ruled note lines inside slide card
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.1);
-        doc.setTextColor(100, 116, 139);
-        doc.text('Notizen:', this.MARGIN_LEFT + 7.5, c2y + 17.6);
-        doc.setDrawColor(203, 213, 225);
-        doc.setLineWidth(0.2);
-        doc.line(this.MARGIN_LEFT + 20.5, c2y + 18.0, this.MARGIN_RIGHT - 8, c2y + 18.0);
-        doc.line(this.MARGIN_LEFT + 7.5, c2y + 25.6, this.MARGIN_RIGHT - 8, c2y + 25.6);
-        doc.line(this.MARGIN_LEFT + 7.5, c2y + 33.2, this.MARGIN_RIGHT - 8, c2y + 33.2);
-
-        c2y += slideH + 2.5;
+        // Clean rectangular rounded image frame matching natural 4:3 proportions
+        const frameTop = py + tabSize;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(148, 163, 184);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(px, frameTop, cardW, imgFrameH, 2.5, 2.5, 'FD');
+        this.drawFittedImage(
+          doc,
+          pic.imageUrl,
+          px + 1,
+          frameTop + 1,
+          cardW - 2,
+          imgFrameH - 2,
+          true,
+          true
+        );
       });
 
-      c2y += 1.5;
-      doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.45);
-      doc.rect(this.MARGIN_LEFT, card2StartY, this.USABLE_WIDTH, c2y - card2StartY);
+      const gridBottomY = y + Math.ceil(Math.min(3, pics.length) / 2) * (tabSize + imgFrameH + rowGap);
+      y = gridBottomY + 2;
     }
 
-    recordFooter('Ende von Teil 2');
+    recordFooter('Aufgabe 2 · Aufgabenbogen');
 
     // =========================================================================
-    // SPRECHEN PAGE 4: TEIL 3 & OFFIZIELLE BEWERTUNG (PRÜFUNGSKOMMISSION)
+    // SPRECHEN PAGE 4: AUFGABE 3 — MITEINANDER SPRECHEN (KEINE ANTWORTEN/BEWERTUNG)
     // =========================================================================
     const teil3 = exam.sprechenTeile[2];
     doc.addPage();
     y = this.drawOsdSprechenMasthead(
       doc,
-      `${(teil3?.title || 'TEIL 3: BITTEN & PLANEN').toUpperCase()} · ${exam.serialNumber}`
+      `${(teil3?.title || 'AUFGABE 3 | MITEINANDER SPRECHEN').toUpperCase()} · ${exam.serialNumber}`
     );
 
     if (teil3) {
-      const card3StartY = y;
-      let c3y =
-        this.drawDarkCardHeader(
-          doc,
-          y,
-          `${teil3.title.toUpperCase()} (ca. ${teil3.durationMinutes} Min. · max. 35 Punkte)`
-        ) + 5.5;
+      y = this.drawDottedAufgabeBanner(doc, y, teil3.title, 'insgesamt 25 Punkte') + 6;
+      y = this.drawSituationProse(doc, this.MARGIN_LEFT, y, this.USABLE_WIDTH, teil3.instruction) + 6;
 
-      // Inset Slate Context Sub-Box (matching Page 4 of reference PDF)
-      const insetLines = doc.splitTextToSize(teil3.promptContent, this.USABLE_WIDTH - 16);
-      const insetH = 14 + insetLines.length * 4;
-      doc.setFillColor(248, 250, 252);
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.3);
-      doc.rect(this.MARGIN_LEFT + 4, c3y, this.USABLE_WIDTH - 8, insetH, 'FD');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.8);
-      doc.setTextColor(71, 85, 105);
-      doc.text(
-        'Partner-Interaktion: Rückmeldung geben & Anschlussfrage stellen',
-        this.MARGIN_LEFT + 7.5,
-        c3y + 5.2
+      const a3ImgUrl = teil3.images?.[0]?.imageUrl || OSD_ASSET_PATHS.aufgabe3Rollenspiel;
+      const frame3Y = y;
+      const a3DrawnH = this.drawFittedImage(
+        doc,
+        a3ImgUrl,
+        this.MARGIN_LEFT + 6,
+        frame3Y + 4,
+        this.USABLE_WIDTH - 12,
+        104,
+        true
       );
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(100, 116, 139);
-      doc.text(`Auftrag: ${teil3.instruction}`, this.MARGIN_LEFT + 7.5, c3y + 9.8);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.3);
-      doc.setTextColor(15, 23, 42);
-      doc.text(insetLines, this.MARGIN_LEFT + 7.5, c3y + 15.2);
-
-      c3y += insetH + 5.5;
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.8);
-      doc.setTextColor(15, 23, 42);
-      doc.text('IHRE AUFGABE & IMPULSPUNKTE:', this.MARGIN_LEFT + 4.5, c3y);
-      c3y += 5.2;
-
-      teil3.bulletPoints.forEach((bp, idx) => {
-        const badgeX = this.MARGIN_LEFT + 6.5;
-        const badgeY = c3y - 1.1;
-        doc.setFillColor(15, 23, 42);
-        doc.circle(badgeX, badgeY, 2.0, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7);
-        doc.setTextColor(255, 255, 255);
-        doc.text(String(idx + 1), badgeX, badgeY + 0.85, { align: 'center' });
-
-        const bpLines = doc.splitTextToSize(bp, this.USABLE_WIDTH - 16);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8.3);
-        doc.setTextColor(15, 23, 42);
-        doc.text(bpLines, this.MARGIN_LEFT + 11, c3y);
-        c3y += bpLines.length * 4 + 2;
-      });
-
-      c3y += 2;
-      doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.45);
-      doc.rect(this.MARGIN_LEFT, card3StartY, this.USABLE_WIDTH, c3y - card3StartY);
-      y = c3y + 7;
-    }
-
-    // Preparation notes for Q&A (expanded to utilize available page space above rubric)
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(15, 23, 42);
-    doc.text('NOTIZEN FÜR RÜCKMELDUNG & ANSCHLUSSFRAGEN (TEIL 3):', this.MARGIN_LEFT, y);
-    y += 3;
-    const qaRowH = 9.2;
-    const availQaH = Math.max(55, 220 - y);
-    const qaRows = Math.max(6, Math.min(10, Math.floor(availQaH / qaRowH)));
-    const qaBoxH = qaRows * qaRowH;
-    doc.setDrawColor(15, 23, 42);
-    doc.setLineWidth(0.4);
-    doc.rect(this.MARGIN_LEFT, y, this.USABLE_WIDTH, qaBoxH);
-    for (let r = 1; r <= qaRows; r++) {
-      const ry = y + r * qaRowH;
-      if (r < qaRows) {
+      if (a3DrawnH > 0) {
         doc.setDrawColor(203, 213, 225);
-        doc.setLineWidth(0.2);
-        doc.line(this.MARGIN_LEFT, ry, this.MARGIN_RIGHT, ry);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(
+          this.MARGIN_LEFT,
+          frame3Y,
+          this.USABLE_WIDTH,
+          a3DrawnH + 8,
+          3.5,
+          3.5,
+          'S'
+        );
+        y = frame3Y + a3DrawnH + 14;
       }
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.2);
-      doc.setTextColor(148, 163, 184);
-      doc.text(String(r), this.MARGIN_LEFT + 3.5, ry - 3.0);
+
+      if (teil3.bulletPoints && teil3.bulletPoints.length > 0) {
+        teil3.bulletPoints.forEach((bp) => {
+          const bpLines = doc.splitTextToSize(`• ${bp}`, this.USABLE_WIDTH - 8);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(9);
+          doc.setTextColor(30, 41, 59);
+          doc.text(bpLines, this.MARGIN_LEFT + 4, y);
+          y += bpLines.length * 4.2 + 1.5;
+        });
+        y += 3;
+      }
     }
-    y += qaBoxH + 5;
 
-    // Official Examiner Rubric Box (pinned cleanly near bottom)
-    const rubricY = Math.max(y, 224);
-    const rubricH = 51;
-    if (rubricY + rubricH > 279) {
-      recordFooter('Weiter zur Bewertung');
-      doc.addPage();
-      y = this.drawOsdSprechenMasthead(
-        doc,
-        `BEWERTUNGSBOGEN SPRECHEN · ${exam.serialNumber}`
-      );
-    }
-    const finalRubricY = rubricY + rubricH > 279 ? y : rubricY;
-    let ry =
-      this.drawDarkCardHeader(
-        doc,
-        finalRubricY,
-        'BEWERTUNG SPRECHEN · NUR FÜR DIE PRÜFUNGSKOMMISSION (OFFICIAL USE ONLY):'
-      ) + 5;
-
-    SPRECHEN_RUBRIC_ROWS.forEach((row) => {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.6);
-      doc.setTextColor(15, 23, 42);
-      doc.text(`${row.part}:`, this.MARGIN_LEFT + 4.5, ry);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.4);
-      doc.setTextColor(30, 41, 59);
-      doc.text(row.criteria, this.MARGIN_LEFT + 34, ry);
-
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(15, 23, 42);
-      doc.text(`= ${row.total}`, this.MARGIN_RIGHT - 4.5, ry, { align: 'right' });
-      ry += 5.4;
-    });
-
-    ry += 1;
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.25);
-    doc.line(this.MARGIN_LEFT + 4, ry, this.MARGIN_RIGHT - 4, ry);
-    ry += 5.5;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(15, 23, 42);
-    doc.text(
-      'GESAMTERGEBNIS: [      / 100 Punkte]    STATUS:   [   ] BESTANDEN (ab 60 P.)   [   ] NICHT BESTANDEN',
-      this.MARGIN_LEFT + 4.5,
-      ry
-    );
-    ry += 6.5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.4);
-    doc.setTextColor(71, 85, 105);
-    doc.text(
-      'Prüfer/-in 1: _____________________________     Prüfer/-in 2: _____________________________     Datum: ______________',
-      this.MARGIN_LEFT + 4.5,
-      ry
-    );
-
-    doc.setDrawColor(15, 23, 42);
-    doc.setLineWidth(0.45);
-    doc.rect(this.MARGIN_LEFT, finalRubricY, this.USABLE_WIDTH, ry - finalRubricY + 4);
-
-    recordFooter('Ende des Moduls Sprechen');
+    recordFooter('Aufgabe 3 · Aufgabenbogen (ohne Lösungen)');
   }
 
   /**
-   * Generates a single standalone official student-ready PDF Blob for an individual exam set (no answers)
+   * Generates a standalone official PDF Blob for an individual exam set
+   * (student exam pages first, optionally followed by a separated Solutions & Rubric appendix)
    */
   public static generateExamPdfBlob(
     exam: ExamSet,
     scope: ExportScope,
     settings: AppExamSettings,
-    _includeAnswers: boolean = false
+    includeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails
   ): Blob {
     if (scope === 'ANSWER_KEY') {
       return this.generateSolutionPdfBlob(exam, 'FULL_BOOKLET', settings);
@@ -953,10 +948,15 @@ export class PdfGenerator {
     const osdFooters = new Map<number, OsdFooterMeta>();
 
     // Page 1: Merged Minimalistic Cover & Exam Overview (Titelblatt + Hinweise + Übersicht)
-    this.renderSealedTitelblatt(doc, exam, scope, 1, osdFooters);
+    this.renderSealedTitelblatt(doc, exam, scope, 1, osdFooters, candidateDetails);
 
     doc.addPage();
-    this.renderSprechen(doc, exam, false, 1, osdFooters);
+    this.renderSprechen(doc, exam, false, 1, osdFooters, candidateDetails);
+
+    if (includeAnswers) {
+      doc.addPage();
+      this.renderSolutionContent(doc, exam, scope);
+    }
 
     const totalPages = doc.getNumberOfPages();
     for (let p = 1; p <= totalPages; p++) {
@@ -1003,7 +1003,6 @@ export class PdfGenerator {
     if (
       scope === 'FULL_BOOKLET' ||
       scope === 'ANSWER_KEY' ||
-      scope === 'SPRECHEN' ||
       scope === 'OSD_SPRECHEN'
     ) {
       if (y + 55 > this.BOTTOM_MARGIN) {
@@ -1016,62 +1015,645 @@ export class PdfGenerator {
       doc.setFontSize(11);
       doc.setTextColor(15, 23, 42);
       doc.text(
-        'Modul Sprechen — Musterdialoge, Redemittel & ÖSD Bewertungsschema (100 P.)',
+        'ÖSD Sprechen — Musterdialoge, Redemittel & ÖSD Bewertungsschema (75 P.)',
         this.MARGIN_LEFT,
         y
       );
       y += 6;
 
       exam.sprechenTeile.forEach((teil) => {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        const sampleLines = doc.splitTextToSize(teil.sampleDialogueOrSpeech, this.USABLE_WIDTH - 8);
-        doc.setFont('helvetica', 'italic');
-        doc.setFontSize(7.6);
-        const enLines = teil.sampleDialogueOrSpeechEn
-          ? doc.splitTextToSize(teil.sampleDialogueOrSpeechEn, this.USABLE_WIDTH - 8)
-          : [];
-        const enHeight = enLines.length > 0 ? 7.5 + enLines.length * 3.5 : 0;
-        const estimatedCardHeight = 14 + sampleLines.length * 3.7 + enHeight;
+        const isMultiImage = Boolean(teil.images && teil.images.length > 1);
+        const isTopicBubble =
+          !isMultiImage &&
+          (teil.teilNumber === 1 || /^\s*•\s+/.test(teil.sampleDialogueOrSpeech));
 
-        if (y + estimatedCardHeight > this.BOTTOM_MARGIN) {
+        // Aufgabe 2: Attach each Photo directly beside its own Answers with English directly below EACH answer
+        if (isMultiImage && teil.images) {
+          if (y + 52 > this.BOTTOM_MARGIN) {
+            doc.addPage();
+            this.drawCornerMarks(doc);
+            y = 20;
+          }
+          y =
+            this.drawDottedAufgabeBanner(
+              doc,
+              y,
+              teil.title,
+              'Musterlösung · max. 25 Punkte'
+            ) + 4;
+
+          const deBlocks = splitAnswerBlocksByPictures(teil.sampleDialogueOrSpeech, teil.images);
+          const enBlocks = teil.sampleDialogueOrSpeechEn
+            ? splitAnswerBlocksByPictures(teil.sampleDialogueOrSpeechEn, teil.images)
+            : [];
+
+          const picColW = 56;
+          const textX = this.MARGIN_LEFT + 3.5 + picColW + 5;
+          const textW = this.MARGIN_RIGHT - 3.5 - textX;
+          const tabSz = 5.4;
+          const picFrameH = 42;
+
+          teil.images.forEach((pic, pIdx) => {
+            const picNum = pic.number || pIdx + 1;
+            const deBlock = deBlocks[pIdx] || '';
+            const enBlock = enBlocks[pIdx] || '';
+            const pairedBlock = pairPictureQuestionAnswers(deBlock, enBlock);
+
+            let rightH = 0;
+            if (pairedBlock.headingDe) {
+              doc.setFont('helvetica', 'bold');
+              doc.setFontSize(8.1);
+              const hDeW = doc.splitTextToSize(pairedBlock.headingDe, textW);
+              rightH += hDeW.length * 3.6;
+              if (pairedBlock.headingEn) {
+                doc.setFont('helvetica', 'italic');
+                doc.setFontSize(7.1);
+                const hEnW = doc.splitTextToSize(pairedBlock.headingEn, textW);
+                rightH += hEnW.length * 3.1;
+              }
+              rightH += 1.6;
+            }
+
+            pairedBlock.items.forEach((item) => {
+              if (item.questionDe) {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(7.8);
+                const qW = doc.splitTextToSize(item.questionDe, textW);
+                rightH += qW.length * 3.45;
+                if (item.answerDe) {
+                  doc.setFont('helvetica', 'normal');
+                  doc.setFontSize(7.8);
+                  const aW = doc.splitTextToSize(item.answerDe, textW);
+                  rightH += aW.length * 3.45;
+                }
+              } else {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7.8);
+                const rW = doc.splitTextToSize(item.rawDe, textW);
+                rightH += rW.length * 3.45;
+              }
+              const enText = item.questionEn
+                ? `${item.questionEn} ${item.answerEn || ''}`.trim()
+                : item.answerEn || item.rawEn || '';
+              if (enText) {
+                doc.setFont('helvetica', 'italic');
+                doc.setFontSize(7.1);
+                const eW = doc.splitTextToSize(enText, textW - 3);
+                rightH += 0.6 + eW.length * 3.2;
+              }
+              rightH += 1.6;
+            });
+
+            const leftH = tabSz + picFrameH + 2;
+            const rowCardH = Math.max(leftH, rightH + 2) + 6;
+
+            if (y + rowCardH > this.BOTTOM_MARGIN) {
+              doc.addPage();
+              this.drawCornerMarks(doc);
+              y =
+                this.drawDottedAufgabeBanner(
+                  doc,
+                  18,
+                  `${teil.title} (Fortsetzung)`,
+                  'Musterlösung'
+                ) + 4;
+            }
+
+            doc.setFillColor(248, 250, 252);
+            doc.setDrawColor(203, 213, 225);
+            doc.setLineWidth(0.35);
+            doc.roundedRect(this.MARGIN_LEFT, y, this.USABLE_WIDTH, rowCardH, 2, 2, 'FD');
+
+            // Left column: Dark-gray square badge + rounded picture frame
+            const px = this.MARGIN_LEFT + 3.5;
+            const py = y + 3;
+            doc.setFillColor(82, 82, 82);
+            doc.rect(px, py, tabSz, tabSz, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.2);
+            doc.setTextColor(255, 255, 255);
+            doc.text(String(picNum), px + tabSz / 2, py + 3.9, { align: 'center' });
+
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(148, 163, 184);
+            doc.setLineWidth(0.3);
+            doc.roundedRect(px, py + tabSz, picColW, picFrameH, 2, 2, 'FD');
+            this.drawFittedImage(
+              doc,
+              pic.imageUrl,
+              px + 1,
+              py + tabSz + 1,
+              picColW - 2,
+              picFrameH - 2,
+              true,
+              true
+            );
+
+            // Right column: Each German Q&A immediately followed by its English translation
+            let ty = y + 6.2;
+            if (pairedBlock.headingDe) {
+              doc.setFont('helvetica', 'bold');
+              doc.setFontSize(8.1);
+              doc.setTextColor(15, 23, 42);
+              const hDeW = doc.splitTextToSize(pairedBlock.headingDe, textW);
+              doc.text(hDeW, textX, ty);
+              ty += hDeW.length * 3.6;
+              if (pairedBlock.headingEn) {
+                doc.setFont('helvetica', 'italic');
+                doc.setFontSize(7.1);
+                doc.setTextColor(100, 116, 139);
+                const hEnW = doc.splitTextToSize(pairedBlock.headingEn, textW);
+                doc.text(hEnW, textX, ty);
+                ty += hEnW.length * 3.1;
+              }
+              ty += 1.6;
+            }
+
+            pairedBlock.items.forEach((item) => {
+              if (item.questionDe) {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(7.8);
+                doc.setTextColor(185, 28, 28);
+                const qW = doc.splitTextToSize(item.questionDe, textW);
+                doc.text(qW, textX, ty);
+                ty += qW.length * 3.45;
+
+                if (item.answerDe) {
+                  doc.setFont('helvetica', 'normal');
+                  doc.setFontSize(7.8);
+                  doc.setTextColor(30, 41, 59);
+                  const aW = doc.splitTextToSize(item.answerDe, textW);
+                  doc.text(aW, textX, ty);
+                  ty += aW.length * 3.45;
+                }
+              } else {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7.8);
+                doc.setTextColor(30, 41, 59);
+                const rW = doc.splitTextToSize(item.rawDe, textW);
+                doc.text(rW, textX, ty);
+                ty += rW.length * 3.45;
+              }
+
+              const enText = item.questionEn
+                ? `${item.questionEn} ${item.answerEn || ''}`.trim()
+                : item.answerEn || item.rawEn || '';
+              if (enText) {
+                ty += 0.6;
+                doc.setFont('helvetica', 'italic');
+                doc.setFontSize(7.1);
+                doc.setTextColor(71, 85, 105);
+                const eW = doc.splitTextToSize(enText, textW - 3);
+                const enTop = ty - 2.3;
+                const enBottom = ty + (eW.length - 1) * 3.2 + 0.6;
+                doc.setDrawColor(203, 213, 225);
+                doc.setLineWidth(0.45);
+                doc.line(textX + 0.8, enTop, textX + 0.8, enBottom);
+                doc.text(eW, textX + 3, ty);
+                ty += eW.length * 3.2;
+              }
+              ty += 1.6;
+            });
+
+            y += rowCardH + 3.5;
+          });
+
+          if (teil.usefulPhrases && teil.usefulPhrases.length > 0) {
+            if (y + 22 > this.BOTTOM_MARGIN) {
+              doc.addPage();
+              this.drawCornerMarks(doc);
+              y =
+                this.drawDottedAufgabeBanner(
+                  doc,
+                  18,
+                  `${teil.title} (Fortsetzung)`,
+                  'Redemittel'
+                ) + 4;
+            }
+
+            let boxStartY = y;
+            let py = boxStartY + 5;
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7.8);
+            doc.setTextColor(71, 85, 105);
+            doc.text(
+              'Nützliche Redemittel / Useful Phrases (DE / EN):',
+              this.MARGIN_LEFT + 4,
+              py
+            );
+            py += 4.2;
+
+            teil.usefulPhrases.forEach((phrase, pIdx) => {
+              const phraseEn = teil.usefulPhrasesEn?.[pIdx] || '';
+              doc.setFont('helvetica', 'bold');
+              doc.setFontSize(7.8);
+              const deW = doc.splitTextToSize(`• ${phrase}`, this.USABLE_WIDTH - 8);
+              doc.setFont('helvetica', 'italic');
+              doc.setFontSize(7.1);
+              const enW = phraseEn
+                ? doc.splitTextToSize(phraseEn, this.USABLE_WIDTH - 14)
+                : [];
+              const itemH =
+                deW.length * 3.45 +
+                (enW.length > 0 ? 0.6 + enW.length * 3.2 : 0) +
+                2.0;
+
+              if (py + itemH > this.BOTTOM_MARGIN) {
+                doc.setDrawColor(203, 213, 225);
+                doc.setLineWidth(0.35);
+                doc.roundedRect(
+                  this.MARGIN_LEFT,
+                  boxStartY,
+                  this.USABLE_WIDTH,
+                  py - boxStartY + 1.5,
+                  2,
+                  2,
+                  'S'
+                );
+                doc.addPage();
+                this.drawCornerMarks(doc);
+                boxStartY = 18;
+                py = boxStartY + 5;
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(7.8);
+                doc.setTextColor(71, 85, 105);
+                doc.text(
+                  'Nützliche Redemittel / Useful Phrases (Fortsetzung):',
+                  this.MARGIN_LEFT + 4,
+                  py
+                );
+                py += 4.2;
+              }
+
+              doc.setFont('helvetica', 'bold');
+              doc.setFontSize(7.8);
+              doc.setTextColor(15, 23, 42);
+              doc.text(deW, this.MARGIN_LEFT + 4, py);
+              py += deW.length * 3.45;
+
+              if (enW.length > 0) {
+                py += 0.6;
+                doc.setFont('helvetica', 'italic');
+                doc.setFontSize(7.1);
+                doc.setTextColor(71, 85, 105);
+                const enTop = py - 2.3;
+                const enBottom = py + (enW.length - 1) * 3.2 + 0.6;
+                doc.setDrawColor(203, 213, 225);
+                doc.setLineWidth(0.45);
+                doc.line(this.MARGIN_LEFT + 7.5, enTop, this.MARGIN_LEFT + 7.5, enBottom);
+                doc.text(enW, this.MARGIN_LEFT + 10, py);
+                py += enW.length * 3.2;
+              }
+              py += 2.0;
+            });
+
+            doc.setDrawColor(203, 213, 225);
+            doc.setLineWidth(0.35);
+            doc.roundedRect(
+              this.MARGIN_LEFT,
+              boxStartY,
+              this.USABLE_WIDTH,
+              py - boxStartY + 1.5,
+              2,
+              2,
+              'S'
+            );
+            y = py + 3.5;
+          }
+
+          y += 2;
+          return;
+        }
+
+        const hasImgs =
+          teil.images &&
+          teil.images.some((im) => Boolean(getCachedOsdImage(im.imageUrl)));
+        const imgRowH = hasImgs ? 32 : 0;
+
+        if (y + 38 + imgRowH > this.BOTTOM_MARGIN) {
           doc.addPage();
           this.drawCornerMarks(doc);
           y = 20;
         }
 
-        const headerStartY = y;
-        let innerY = this.drawDarkCardHeader(doc, y, teil.title) + 4.5;
+        let cardStartY = y;
+        let innerY =
+          this.drawDottedAufgabeBanner(
+            doc,
+            y,
+            teil.title,
+            'Musterlösung · max. 25 Punkte'
+          ) + 4.5;
 
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(30, 41, 59);
-        doc.text(sampleLines, this.MARGIN_LEFT + 4, innerY);
-        innerY += sampleLines.length * 3.7 + 2.5;
+        if (hasImgs && teil.images) {
+          const count = Math.min(3, teil.images.length);
+          const slotGap = 3;
+          const slotW = (this.USABLE_WIDTH - 8 - slotGap * (count - 1)) / count;
+          let maxDrawn = 0;
+          teil.images.slice(0, 3).forEach((im, idx) => {
+            const sx = this.MARGIN_LEFT + 4 + idx * (slotW + slotGap);
+            const h = this.drawFittedImage(doc, im.imageUrl, sx, innerY, slotW, 28, true);
+            if (h > maxDrawn) maxDrawn = h;
+          });
+          if (maxDrawn > 0) {
+            innerY += maxDrawn + 3.5;
+          }
+        }
 
-        if (enLines.length > 0) {
-          doc.setDrawColor(203, 213, 225);
-          doc.setLineWidth(0.2);
-          doc.line(this.MARGIN_LEFT + 4, innerY, this.MARGIN_RIGHT - 4, innerY);
-          innerY += 3.8;
+        if (isTopicBubble) {
+          // Aufgabe 1: Render each topic bubble, its German answer, and English directly underneath
+          const pairedTopics = pairTopicAnswers(
+            teil.sampleDialogueOrSpeech,
+            teil.sampleDialogueOrSpeechEn
+          );
+
+          pairedTopics.forEach((topic) => {
+            const topicTitle = topic.topicDe.replace(/^•\s+/, '');
+            const topicEnLabel = topic.topicEn
+              ? ` (${topic.topicEn.replace(/^•\s+/, '')})`
+              : '';
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            const headerWrapped = doc.splitTextToSize(
+              `${topicTitle}${topicEnLabel}`,
+              this.USABLE_WIDTH - 8
+            );
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            const deWrapped = doc.splitTextToSize(topic.answerDe, this.USABLE_WIDTH - 8);
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(7.4);
+            const enWrapped = topic.answerEn
+              ? doc.splitTextToSize(topic.answerEn, this.USABLE_WIDTH - 12)
+              : [];
+
+            const blockH =
+              headerWrapped.length * 3.7 +
+              deWrapped.length * 3.6 +
+              (enWrapped.length > 0 ? 0.8 + enWrapped.length * 3.3 : 0) +
+              3.2;
+
+            if (innerY + blockH > this.BOTTOM_MARGIN) {
+              doc.setDrawColor(203, 213, 225);
+              doc.setLineWidth(0.35);
+              doc.roundedRect(
+                this.MARGIN_LEFT,
+                cardStartY,
+                this.USABLE_WIDTH,
+                innerY - cardStartY + 1.5,
+                2,
+                2,
+                'S'
+              );
+              doc.addPage();
+              this.drawCornerMarks(doc);
+              cardStartY = 16;
+              innerY =
+                this.drawDottedAufgabeBanner(
+                  doc,
+                  16,
+                  `${teil.title} (Fortsetzung)`,
+                  'Musterlösung'
+                ) + 4.5;
+            }
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(15, 23, 42);
+            doc.text(topicTitle, this.MARGIN_LEFT + 4, innerY);
+            if (topicEnLabel) {
+              const titleWidth = doc.getTextWidth(topicTitle);
+              doc.setFont('helvetica', 'italic');
+              doc.setFontSize(7.5);
+              doc.setTextColor(100, 116, 139);
+              doc.text(topicEnLabel, this.MARGIN_LEFT + 4 + titleWidth, innerY);
+            }
+            innerY += 3.8;
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            doc.setTextColor(30, 41, 59);
+            doc.text(deWrapped, this.MARGIN_LEFT + 4, innerY);
+            innerY += deWrapped.length * 3.6;
+
+            if (enWrapped.length > 0) {
+              innerY += 0.8;
+              doc.setFont('helvetica', 'italic');
+              doc.setFontSize(7.4);
+              doc.setTextColor(71, 85, 105);
+              const enTop = innerY - 2.4;
+              const enBottom = innerY + (enWrapped.length - 1) * 3.3 + 0.6;
+              doc.setDrawColor(203, 213, 225);
+              doc.setLineWidth(0.45);
+              doc.line(this.MARGIN_LEFT + 5, enTop, this.MARGIN_LEFT + 5, enBottom);
+              doc.text(enWrapped, this.MARGIN_LEFT + 7.5, innerY);
+              innerY += enWrapped.length * 3.3;
+            }
+            innerY += 2.6;
+          });
+        } else {
+          // Aufgabe 3: Render each Examiner/Student German turn immediately followed by its English translation
+          const pairedTurns = pairDialogueLines(
+            teil.sampleDialogueOrSpeech,
+            teil.sampleDialogueOrSpeechEn
+          );
+
+          pairedTurns.forEach((turn) => {
+            const trimmed = turn.deLine;
+            const isSpeaker = /^(Examiner|Student):/i.test(trimmed);
+            const isNumQ = /^[1-4]\.\s+/.test(trimmed);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            const deWrapped = doc.splitTextToSize(trimmed, this.USABLE_WIDTH - 8);
+
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(7.4);
+            const enWrapped = turn.enLine
+              ? doc.splitTextToSize(turn.enLine, this.USABLE_WIDTH - 12)
+              : [];
+
+            const turnH =
+              deWrapped.length * 3.6 +
+              (enWrapped.length > 0 ? 0.6 + enWrapped.length * 3.3 : 0) +
+              1.6;
+
+            if (innerY + turnH > this.BOTTOM_MARGIN) {
+              doc.setDrawColor(203, 213, 225);
+              doc.setLineWidth(0.35);
+              doc.roundedRect(
+                this.MARGIN_LEFT,
+                cardStartY,
+                this.USABLE_WIDTH,
+                innerY - cardStartY + 1.5,
+                2,
+                2,
+                'S'
+              );
+              doc.addPage();
+              this.drawCornerMarks(doc);
+              cardStartY = 16;
+              innerY =
+                this.drawDottedAufgabeBanner(
+                  doc,
+                  16,
+                  `${teil.title} (Fortsetzung)`,
+                  'Musterlösung'
+                ) + 4.5;
+            }
+
+            if (isSpeaker) {
+              const colonIdx = trimmed.indexOf(':');
+              const speaker = trimmed.slice(0, colonIdx + 1);
+              const rest = trimmed.slice(colonIdx + 1).trim();
+              doc.setFont('helvetica', 'normal');
+              doc.setFontSize(8);
+              doc.setTextColor(30, 41, 59);
+              const fullWrapped = doc.splitTextToSize(`${speaker} ${rest}`, this.USABLE_WIDTH - 8);
+              doc.text(fullWrapped, this.MARGIN_LEFT + 4, innerY);
+              doc.setFont('helvetica', 'bold');
+              doc.setTextColor(185, 28, 28);
+              doc.text(speaker, this.MARGIN_LEFT + 4, innerY);
+              innerY += fullWrapped.length * 3.6;
+            } else if (isNumQ) {
+              doc.setFont('helvetica', 'bold');
+              doc.setFontSize(8);
+              doc.setTextColor(185, 28, 28);
+              doc.text(deWrapped, this.MARGIN_LEFT + 4, innerY);
+              innerY += deWrapped.length * 3.6;
+            } else {
+              doc.setFont('helvetica', 'normal');
+              doc.setFontSize(8);
+              doc.setTextColor(30, 41, 59);
+              doc.text(deWrapped, this.MARGIN_LEFT + 4, innerY);
+              innerY += deWrapped.length * 3.6;
+            }
+
+            if (enWrapped.length > 0) {
+              innerY += 0.6;
+              doc.setFont('helvetica', 'italic');
+              doc.setFontSize(7.4);
+              doc.setTextColor(71, 85, 105);
+              const enTop = innerY - 2.4;
+              const enBottom = innerY + (enWrapped.length - 1) * 3.3 + 0.6;
+              doc.setDrawColor(203, 213, 225);
+              doc.setLineWidth(0.45);
+              doc.line(this.MARGIN_LEFT + 5, enTop, this.MARGIN_LEFT + 5, enBottom);
+              doc.text(enWrapped, this.MARGIN_LEFT + 7.5, innerY);
+              innerY += enWrapped.length * 3.3;
+            }
+            innerY += 1.6;
+          });
+        }
+
+        if (teil.usefulPhrases && teil.usefulPhrases.length > 0) {
+          if (innerY + 16 > this.BOTTOM_MARGIN) {
+            doc.setDrawColor(203, 213, 225);
+            doc.setLineWidth(0.35);
+            doc.roundedRect(
+              this.MARGIN_LEFT,
+              cardStartY,
+              this.USABLE_WIDTH,
+              innerY - cardStartY + 1.5,
+              2,
+              2,
+              'S'
+            );
+            doc.addPage();
+            this.drawCornerMarks(doc);
+            cardStartY = 16;
+            innerY =
+              this.drawDottedAufgabeBanner(
+                doc,
+                16,
+                `${teil.title} (Fortsetzung)`,
+                'Redemittel'
+              ) + 4.5;
+          } else {
+            innerY += 1;
+            doc.setDrawColor(226, 232, 240);
+            doc.setLineWidth(0.3);
+            doc.line(this.MARGIN_LEFT + 4, innerY, this.MARGIN_RIGHT - 4, innerY);
+            innerY += 4.2;
+          }
 
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7.2);
+          doc.setFontSize(7.8);
           doc.setTextColor(71, 85, 105);
-          doc.text('English Translation:', this.MARGIN_LEFT + 4, innerY);
-          innerY += 3.6;
+          doc.text(
+            'Nützliche Redemittel / Useful Phrases (DE / EN):',
+            this.MARGIN_LEFT + 4,
+            innerY
+          );
+          innerY += 4.2;
 
-          doc.setFont('helvetica', 'italic');
-          doc.setFontSize(7.6);
-          doc.setTextColor(71, 85, 105);
-          doc.text(enLines, this.MARGIN_LEFT + 4, innerY);
-          innerY += enLines.length * 3.5 + 1.5;
+          teil.usefulPhrases.forEach((phrase, pIdx) => {
+            const phraseEn = teil.usefulPhrasesEn?.[pIdx] || '';
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7.8);
+            const deW = doc.splitTextToSize(`• ${phrase}`, this.USABLE_WIDTH - 8);
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(7.1);
+            const enW = phraseEn
+              ? doc.splitTextToSize(phraseEn, this.USABLE_WIDTH - 14)
+              : [];
+            const itemH =
+              deW.length * 3.45 +
+              (enW.length > 0 ? 0.6 + enW.length * 3.2 : 0) +
+              1.8;
+
+            if (innerY + itemH > this.BOTTOM_MARGIN) {
+              doc.setDrawColor(203, 213, 225);
+              doc.setLineWidth(0.35);
+              doc.roundedRect(
+                this.MARGIN_LEFT,
+                cardStartY,
+                this.USABLE_WIDTH,
+                innerY - cardStartY + 1.5,
+                2,
+                2,
+                'S'
+              );
+              doc.addPage();
+              this.drawCornerMarks(doc);
+              cardStartY = 16;
+              innerY =
+                this.drawDottedAufgabeBanner(
+                  doc,
+                  16,
+                  `${teil.title} (Fortsetzung)`,
+                  'Redemittel'
+                ) + 4.5;
+            }
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7.8);
+            doc.setTextColor(15, 23, 42);
+            doc.text(deW, this.MARGIN_LEFT + 4, innerY);
+            innerY += deW.length * 3.45;
+
+            if (enW.length > 0) {
+              innerY += 0.6;
+              doc.setFont('helvetica', 'italic');
+              doc.setFontSize(7.1);
+              doc.setTextColor(71, 85, 105);
+              const enTop = innerY - 2.3;
+              const enBottom = innerY + (enW.length - 1) * 3.2 + 0.6;
+              doc.setDrawColor(203, 213, 225);
+              doc.setLineWidth(0.45);
+              doc.line(this.MARGIN_LEFT + 7.5, enTop, this.MARGIN_LEFT + 7.5, enBottom);
+              doc.text(enW, this.MARGIN_LEFT + 10, innerY);
+              innerY += enW.length * 3.2;
+            }
+            innerY += 1.8;
+          });
         }
 
         innerY += 1.5;
-        doc.setDrawColor(15, 23, 42);
-        doc.setLineWidth(0.4);
-        doc.rect(this.MARGIN_LEFT, headerStartY, this.USABLE_WIDTH, innerY - headerStartY);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(this.MARGIN_LEFT, cardStartY, this.USABLE_WIDTH, innerY - cardStartY, 2, 2, 'S');
         y = innerY + 5;
       });
 
@@ -1083,25 +1665,156 @@ export class PdfGenerator {
       }
       const rStart = y;
       let ry =
-        this.drawDarkCardHeader(
+        this.drawDottedAufgabeBanner(
           doc,
           y,
-          'BEWERTUNG SPRECHEN · NUR FÜR DIE PRÜFUNGSKOMMISSION (OFFICIAL USE ONLY):'
+          'BEWERTUNG SPRECHEN · NUR FÜR DIE PRÜFUNGSKOMMISSION (75 PUNKTE)'
         ) + 5;
       SPRECHEN_RUBRIC_ROWS.forEach((row) => {
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.6);
+        doc.setFontSize(7.5);
         doc.setTextColor(15, 23, 42);
         doc.text(`${row.part}:`, this.MARGIN_LEFT + 4.5, ry);
         doc.setFont('helvetica', 'normal');
-        doc.text(row.criteria, this.MARGIN_LEFT + 34, ry);
+        doc.text(row.criteria, this.MARGIN_LEFT + 64, ry);
         doc.setFont('helvetica', 'bold');
         doc.text(`= ${row.total}`, this.MARGIN_RIGHT - 4.5, ry, { align: 'right' });
         ry += 5.4;
       });
-      doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.4);
-      doc.rect(this.MARGIN_LEFT, rStart, this.USABLE_WIDTH, ry - rStart + 3);
+      ry += 1;
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.25);
+      doc.line(this.MARGIN_LEFT + 4, ry, this.MARGIN_RIGHT - 4, ry);
+      ry += 5.2;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(
+        'GESAMTERGEBNIS: [      / 75 Punkte]    STATUS:   [   ] BESTANDEN (ab 45 P.)   [   ] NICHT BESTANDEN',
+        this.MARGIN_LEFT + 4.5,
+        ry
+      );
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(this.MARGIN_LEFT, rStart, this.USABLE_WIDTH, ry - rStart + 4, 2, 2, 'S');
+
+      // English Scoring Tips, CEFR A1 Language Patterns & Notable Points
+      y = ry + 9;
+      if (y + 44 > this.BOTTOM_MARGIN) {
+        doc.addPage();
+        this.drawCornerMarks(doc);
+        y = 20;
+      }
+
+      let tCardStart = y;
+      let ty =
+        this.drawDottedAufgabeBanner(
+          doc,
+          y,
+          OSD_ANSWER_KEY_TIPS_EN.title.toUpperCase()
+        ) + 4.2;
+
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.4);
+      doc.setTextColor(71, 85, 105);
+      const subWrapped = doc.splitTextToSize(
+        OSD_ANSWER_KEY_TIPS_EN.subtitle,
+        this.USABLE_WIDTH - 9
+      );
+      doc.text(subWrapped, this.MARGIN_LEFT + 4.5, ty);
+      ty += subWrapped.length * 3.3 + 2.5;
+
+      OSD_ANSWER_KEY_TIPS_EN.groups.forEach((group) => {
+        if (ty + 16 > this.BOTTOM_MARGIN) {
+          doc.setDrawColor(217, 119, 6);
+          doc.setLineWidth(0.35);
+          doc.roundedRect(
+            this.MARGIN_LEFT,
+            tCardStart,
+            this.USABLE_WIDTH,
+            ty - tCardStart + 1.5,
+            2,
+            2,
+            'S'
+          );
+          doc.addPage();
+          this.drawCornerMarks(doc);
+          tCardStart = 18;
+          ty =
+            this.drawDottedAufgabeBanner(
+              doc,
+              18,
+              `${OSD_ANSWER_KEY_TIPS_EN.title.toUpperCase()} (CONT.)`
+            ) + 4.5;
+        }
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.1);
+        doc.setTextColor(30, 58, 138);
+        doc.text(group.heading, this.MARGIN_LEFT + 4.5, ty);
+        ty += 4;
+
+        group.items.forEach((item) => {
+          const fullItem = `${item.label}: ${item.detail}`;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7.5);
+          const itemWrapped = doc.splitTextToSize(fullItem, this.USABLE_WIDTH - 12);
+          const itemH = itemWrapped.length * 3.35 + 1.4;
+
+          if (ty + itemH > this.BOTTOM_MARGIN) {
+            doc.setDrawColor(217, 119, 6);
+            doc.setLineWidth(0.35);
+            doc.roundedRect(
+              this.MARGIN_LEFT,
+              tCardStart,
+              this.USABLE_WIDTH,
+              ty - tCardStart + 1.5,
+              2,
+              2,
+              'S'
+            );
+            doc.addPage();
+            this.drawCornerMarks(doc);
+            tCardStart = 18;
+            ty =
+              this.drawDottedAufgabeBanner(
+                doc,
+                18,
+                `${OSD_ANSWER_KEY_TIPS_EN.title.toUpperCase()} (CONT.)`
+              ) + 4.5;
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.1);
+            doc.setTextColor(30, 58, 138);
+            doc.text(`${group.heading} (cont.)`, this.MARGIN_LEFT + 4.5, ty);
+            ty += 4;
+          }
+
+          doc.setFillColor(245, 158, 11);
+          doc.circle(this.MARGIN_LEFT + 5.6, ty - 1, 0.75, 'F');
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7.5);
+          doc.setTextColor(51, 65, 85);
+          doc.text(itemWrapped, this.MARGIN_LEFT + 8, ty);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(15, 23, 42);
+          doc.text(`${item.label}:`, this.MARGIN_LEFT + 8, ty);
+          ty += itemH;
+        });
+
+        ty += 1.6;
+      });
+
+      doc.setDrawColor(217, 119, 6);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(
+        this.MARGIN_LEFT,
+        tCardStart,
+        this.USABLE_WIDTH,
+        ty - tCardStart + 1.5,
+        2,
+        2,
+        'S'
+      );
     }
   }
 
@@ -1132,7 +1845,8 @@ export class PdfGenerator {
     examSets: ExamSet[],
     scope: ExportScope,
     settings: AppExamSettings,
-    includeAnswers: boolean = false
+    includeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails
   ): Blob {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const scopeLabel =
@@ -1150,7 +1864,7 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
     doc.setTextColor(15, 23, 42);
-    doc.text('A1 GERMAN EXAMS — GOETHE & ÖSD ZERTIFIKAT A1', 105, 45, { align: 'center' });
+    doc.text('A1 GERMAN EXAMS — ÖSD ZERTIFIKAT A1', 105, 45, { align: 'center' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
@@ -1205,7 +1919,7 @@ export class PdfGenerator {
     doc.text(
       `• Modul: ${
         scope === 'ANSWER_KEY' ? 'Lösungen & Bewertung (A1 Sprechen)' : scopeLabel
-      } (Goethe / ÖSD Zertifikat A1 Standard)`,
+      } (ÖSD Zertifikat A1 Standard)`,
       this.MARGIN_LEFT + 4,
       145
     );
@@ -1225,21 +1939,47 @@ export class PdfGenerator {
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
-    doc.text('Inhaltsverzeichnis der Prüfungssätze:', this.MARGIN_LEFT, 185);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Inhaltsverzeichnis der ${examSets.length} Prüfungssätze:`, this.MARGIN_LEFT, 180);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(71, 85, 105);
+    doc.setFontSize(7.2);
+    doc.setTextColor(51, 65, 85);
 
-    let tocY = 192;
-    examSets.forEach((e, idx) => {
-      doc.text(
-        `Satz ${idx + 1} (${e.serialNumber}): ${e.title.slice(0, 62)}`,
-        this.MARGIN_LEFT + 4,
-        tocY
-      );
-      tocY += 5.5;
-    });
+    const tocColW = (this.USABLE_WIDTH - 6) / 2;
+    let tocY = 187;
+    for (let i = 0; i < examSets.length; i += 2) {
+      if (tocY > 272) {
+        doc.addPage();
+        this.drawCornerMarks(doc);
+        this.drawTricolorBar(doc, 12);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text('Inhaltsverzeichnis (Fortsetzung):', this.MARGIN_LEFT, 22);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.2);
+        doc.setTextColor(51, 65, 85);
+        tocY = 29;
+      }
+
+      const leftExam = examSets[i];
+      const leftText = doc.splitTextToSize(
+        `Satz ${i + 1} (${leftExam.serialNumber}): ${leftExam.title.replace(/^ÖSD A1 Satz \d+:\s*/i, '')}`,
+        tocColW - 2
+      )[0];
+      doc.text(leftText, this.MARGIN_LEFT + 2, tocY);
+
+      const rightExam = examSets[i + 1];
+      if (rightExam) {
+        const rightText = doc.splitTextToSize(
+          `Satz ${i + 2} (${rightExam.serialNumber}): ${rightExam.title.replace(/^ÖSD A1 Satz \d+:\s*/i, '')}`,
+          tocColW - 2
+        )[0];
+        doc.text(rightText, this.MARGIN_LEFT + tocColW + 6, tocY);
+      }
+      tocY += 6.2;
+    }
 
     // Render each exam set starting on page 2
     examSets.forEach((exam, index) => {
@@ -1249,10 +1989,10 @@ export class PdfGenerator {
         return;
       }
 
-      this.renderSealedTitelblatt(doc, exam, scope, index + 1, osdFooters);
+      this.renderSealedTitelblatt(doc, exam, scope, index + 1, osdFooters, candidateDetails);
 
       doc.addPage();
-      this.renderSprechen(doc, exam, false, index + 1, osdFooters);
+      this.renderSprechen(doc, exam, false, index + 1, osdFooters, candidateDetails);
 
       if (includeAnswers) {
         doc.addPage();

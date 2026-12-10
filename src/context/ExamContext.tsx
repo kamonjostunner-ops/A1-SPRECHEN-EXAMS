@@ -1,11 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { ALL_EXAM_SETS, EXAM_SETS, OSD_EXAM_SETS } from '../data/examSets';
+import { ALL_EXAM_SETS, OSD_EXAM_SETS } from '../data/examSets';
 import { AudioEngineMode, AudioPlayerState, audioPlayer } from '../services/audioPlayer';
 import { ExamExportManager } from '../services/exportManager';
-import { geminiService } from '../services/geminiService';
+import { geminiService, GeneratorVisualMode } from '../services/geminiService';
+import { preloadExamSetImages, preloadOsdImages } from '../services/osdImageCache';
 import {
   AppExamSettings,
   AppLanguage,
+  CandidateDetails,
   DownloadResult,
   EvaluationResult,
   ExamAttempt,
@@ -13,6 +15,15 @@ import {
   ExamSet,
   ExportScope,
 } from '../types/exam';
+
+const DEFAULT_CANDIDATE_DETAILS: CandidateDetails = {
+  lastName: '',
+  firstName: '',
+  candidateId: '',
+  birthDate: '',
+  examCenter: '',
+  examDate: '',
+};
 
 export type AppScreen =
   | 'DASHBOARD'
@@ -34,7 +45,7 @@ const DEFAULT_SETTINGS: AppExamSettings = {
   fontSizeScale: 1.0,
   fontStyleName: 'Default Sans',
   a4MarginMm: 15,
-  includeAnswerKeyInExport: false,
+  includeAnswerKeyInExport: true,
   strictExamTimer: true,
   ttsSpeed: 1.0,
 };
@@ -42,7 +53,6 @@ const DEFAULT_SETTINGS: AppExamSettings = {
 interface ExamContextType {
   currentScreen: AppScreen;
   navigateTo: (screen: AppScreen) => void;
-  examSets: ExamSet[];
   osdExamSets: ExamSet[];
   allExamSets: ExamSet[];
   selectedExam: ExamSet;
@@ -95,6 +105,8 @@ interface ExamContextType {
   updateSettings: (newSettings: Partial<AppExamSettings>) => void;
   toggleLanguage: () => void;
   setLanguage: (lang: AppLanguage) => void;
+  candidateDetails: CandidateDetails;
+  updateCandidateDetails: (updates: Partial<CandidateDetails>) => void;
 
   // History & Attempts
   attempts: ExamAttempt[];
@@ -109,72 +121,136 @@ interface ExamContextType {
   // Download dialog
   downloadResult: DownloadResult | null;
   dismissDownloadResult: () => void;
-  downloadPdf: (exam: ExamSet, scope?: ExportScope) => DownloadResult;
+  downloadPdf: (
+    exam: ExamSet,
+    scope?: ExportScope,
+    overrideIncludeAnswers?: boolean
+  ) => Promise<DownloadResult>;
   downloadDirectPdf: (
     exam: ExamSet,
     scope?: ExportScope,
     overrideIncludeAnswers?: boolean
-  ) => DownloadResult;
-  downloadSolutionPdf: (exam: ExamSet, scope?: ExportScope) => DownloadResult;
-  downloadDocx: (exam: ExamSet, scope?: ExportScope) => DownloadResult;
-  downloadHtml: (exam: ExamSet, scope?: ExportScope) => DownloadResult;
+  ) => Promise<DownloadResult>;
+  downloadSolutionPdf: (exam: ExamSet, scope?: ExportScope) => Promise<DownloadResult>;
+  downloadDocx: (
+    exam: ExamSet,
+    scope?: ExportScope,
+    overrideIncludeAnswers?: boolean
+  ) => Promise<DownloadResult>;
+  downloadHtml: (
+    exam: ExamSet,
+    scope?: ExportScope,
+    overrideIncludeAnswers?: boolean
+  ) => Promise<DownloadResult>;
   downloadBatchPdf: (
     scope?: ExportScope,
     customSets?: ExamSet[],
     overrideIncludeAnswers?: boolean
-  ) => DownloadResult;
+  ) => Promise<DownloadResult>;
   downloadOmnibusPdf: (
     scope?: ExportScope,
     customSets?: ExamSet[],
     overrideIncludeAnswers?: boolean
-  ) => DownloadResult;
+  ) => Promise<DownloadResult>;
   downloadBatchDocx: (
     scope?: ExportScope,
     customSets?: ExamSet[],
     overrideIncludeAnswers?: boolean
-  ) => DownloadResult;
+  ) => Promise<DownloadResult>;
   downloadBatchHtml: (
     scope?: ExportScope,
     customSets?: ExamSet[],
     overrideIncludeAnswers?: boolean
-  ) => DownloadResult;
+  ) => Promise<DownloadResult>;
   downloadBatchZip: (
     scope?: ExportScope,
     customSets?: ExamSet[],
-    overrideIncludeAnswers?: boolean
+    overrideIncludeAnswers?: boolean,
+    onProgress?: (status: string) => void
   ) => Promise<DownloadResult>;
   downloadAudioTrack: (fileName: string, transcript: string) => DownloadResult;
 
-  // Exam Editor
+  // Exam Editor & AI Generator Engine
   updateExamSet: (updated: ExamSet) => void;
+  addExamSet: (newExam: ExamSet, makeActive?: boolean) => void;
+  deleteExamSet: (serialNumber: string) => void;
+  generateAiExamSet: (
+    themePrompt: string,
+    visualMode: GeneratorVisualMode
+  ) => Promise<ExamSet>;
   resetExamSetToDefault: (serialNumber: string) => void;
   resetAllExamsToDefault: () => void;
-  createNewExamSet: (board?: 'GOETHE' | 'OSD') => ExamSet;
+  createNewExamSet: () => ExamSet;
 }
 
 const ExamContext = createContext<ExamContextType | undefined>(undefined);
 
 function loadStoredSets(storageKey: string, defaults: ExamSet[]): ExamSet[] {
   try {
-    const stored = localStorage.getItem(storageKey);
+    let stored = localStorage.getItem(storageKey);
+    let isUpgradeFromPriorVersion = false;
+    // Migrate ONLY custom user sets from prior versions when v22 is initialized
+    if (!stored && storageKey === 'a1_osd_exam_sets_v22') {
+      stored =
+        localStorage.getItem('a1_osd_exam_sets_v21') ||
+        localStorage.getItem('a1_osd_exam_sets_v20') ||
+        localStorage.getItem('a1_osd_exam_sets_v10') ||
+        localStorage.getItem('a1_osd_exam_sets_v9') ||
+        localStorage.getItem('a1_osd_exam_sets_v8') ||
+        localStorage.getItem('a1_osd_exam_sets_v7') ||
+        localStorage.getItem('a1_osd_exam_sets_v6') ||
+        localStorage.getItem('a1_osd_exam_sets_v5');
+      isUpgradeFromPriorVersion = Boolean(stored);
+    }
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) {
         const defaultBySerial = new Map(defaults.map((d) => [d.serialNumber, d]));
-        return parsed.map((s: any) => {
+        const hydrated = parsed.map((s: any) => {
           const def = defaultBySerial.get(s.serialNumber);
           return {
             serialNumber: s.serialNumber || def?.serialNumber || 'A1-SET',
             title: s.title || def?.title || '',
             subtitle: s.subtitle || def?.subtitle || '',
-            examBoard: s.examBoard || def?.examBoard || 'Goethe-Institut / ÖSD A1',
+            examBoard: s.examBoard || def?.examBoard || 'ÖSD Zertifikat A1',
             theme: s.theme || def?.theme || '',
             sprechenTeile:
               Array.isArray(s.sprechenTeile) && s.sprechenTeile.length > 0
-                ? s.sprechenTeile
+                ? s.sprechenTeile.map((t: any, idx: number) => {
+                    const defTeil = def?.sprechenTeile?.[idx];
+                    return {
+                      ...t,
+                      instructionEn: t.instructionEn || defTeil?.instructionEn,
+                      usefulPhrasesEn:
+                        Array.isArray(t.usefulPhrasesEn) && t.usefulPhrasesEn.length > 0
+                          ? t.usefulPhrasesEn
+                          : defTeil?.usefulPhrasesEn,
+                      sampleDialogueOrSpeechEn:
+                        t.sampleDialogueOrSpeechEn || defTeil?.sampleDialogueOrSpeechEn,
+                      images:
+                        Array.isArray(t.images) && t.images.length > 0
+                          ? t.images
+                          : defTeil?.images,
+                    };
+                  })
                 : def?.sprechenTeile || [],
           };
         });
+
+        const customSets = hydrated.filter((h) => !defaultBySerial.has(h.serialNumber));
+        if (isUpgradeFromPriorVersion) {
+          // On schema upgrade, refresh built-in sets 1–20 with unique visuals & preserve custom sets
+          return [...defaults, ...customSets];
+        }
+
+        const existingSerials = new Set(hydrated.map((h) => h.serialNumber));
+        const missingDefaults = defaults.filter((d) => !existingSerials.has(d.serialNumber));
+        const builtinOrdered = defaults.map(
+          (d) => hydrated.find((h) => h.serialNumber === d.serialNumber) || d
+        );
+        return missingDefaults.length > 0
+          ? [...builtinOrdered, ...customSets]
+          : hydrated;
       }
     }
   } catch (e) {
@@ -185,27 +261,24 @@ function loadStoredSets(storageKey: string, defaults: ExamSet[]): ExamSet[] {
 
 export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentScreen, setCurrentScreen] = useState<AppScreen>('DASHBOARD');
-  const [examSets, setExamSets] = useState<ExamSet[]>(() =>
-    loadStoredSets('a1_exam_sets_v1', EXAM_SETS)
-  );
   const [osdExamSets, setOsdExamSets] = useState<ExamSet[]>(() =>
-    loadStoredSets('a1_osd_exam_sets_v1', OSD_EXAM_SETS)
+    loadStoredSets('a1_osd_exam_sets_v22', OSD_EXAM_SETS)
   );
 
   const allExamSets = useMemo(
-    () => [...examSets, ...osdExamSets],
-    [examSets, osdExamSets]
+    () => [...osdExamSets],
+    [osdExamSets]
   );
 
   const [selectedExam, setSelectedExam] = useState<ExamSet>(
-    () => examSets[0] || EXAM_SETS[0]
+    () => osdExamSets[0] || OSD_EXAM_SETS[0]
   );
-  const [selectedModule, setSelectedModule] = useState<ExamModuleType>('SPRECHEN');
+  const [selectedModule, setSelectedModule] = useState<ExamModuleType>('OSD_SPRECHEN');
 
   // Exam Runner State
   const [currentPartIndex, setCurrentPartIndex] = useState(0);
   const [speakingSubmission, setSpeakingSubmission] = useState('');
-  const [secondsRemaining, setSecondsRemaining] = useState(15 * 60);
+  const [secondsRemaining, setSecondsRemaining] = useState(10 * 60);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [latestEvaluation, setLatestEvaluation] = useState<EvaluationResult | null>(null);
@@ -221,9 +294,9 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Answer Key State
   const [answerKeySelectedSerial, setAnswerKeySerial] = useState(
-    () => examSets[0]?.serialNumber || 'DE-A1-SP-01'
+    () => osdExamSets[0]?.serialNumber || 'OSD-A1-SP-01'
   );
-  const [answerKeySelectedModule, setAnswerKeyModule] = useState<ExamModuleType>('SPRECHEN');
+  const [answerKeySelectedModule, setAnswerKeyModule] = useState<ExamModuleType>('OSD_SPRECHEN');
 
   // Format Replicator State
   const [rawFormatInput, setRawFormatInput] = useState('');
@@ -239,9 +312,15 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const stored = localStorage.getItem('a1_exam_settings_v1');
       if (stored) {
         const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(stored) };
+        if (!localStorage.getItem('a1_exam_settings_solutions_default_v1')) {
+          parsed.includeAnswerKeyInExport = true;
+          localStorage.setItem('a1_exam_settings_solutions_default_v1', '1');
+          localStorage.setItem('a1_exam_settings_v1', JSON.stringify(parsed));
+        }
         audioPlayer.setSpeed(parsed.ttsSpeed || 1.0);
         return parsed;
       }
+      localStorage.setItem('a1_exam_settings_solutions_default_v1', '1');
       return DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
@@ -255,17 +334,26 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!stored) return [];
       const parsed = JSON.parse(stored);
       return Array.isArray(parsed)
-        ? parsed.filter(
-            (a: any) => a.moduleName === 'SPRECHEN' || a.moduleName === 'OSD_SPRECHEN'
-          )
+        ? parsed.filter((a: any) => a.moduleName === 'OSD_SPRECHEN')
         : [];
     } catch {
       return [];
     }
   });
 
-  // Sync audio state & check studio TTS capability
+  // Candidate Details
+  const [candidateDetails, setCandidateDetails] = useState<CandidateDetails>(() => {
+    try {
+      const stored = localStorage.getItem('a1_candidate_details_v1');
+      return stored ? { ...DEFAULT_CANDIDATE_DETAILS, ...JSON.parse(stored) } : DEFAULT_CANDIDATE_DETAILS;
+    } catch {
+      return DEFAULT_CANDIDATE_DETAILS;
+    }
+  });
+
+  // Sync audio state, preload OSD images & check studio TTS capability
   useEffect(() => {
+    void preloadOsdImages();
     const unsub = audioPlayer.subscribeStatus((status) => {
       setAudioStatus(status);
       setIsAudioPlaying(status.isPlaying);
@@ -305,19 +393,34 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     try {
-      localStorage.setItem('a1_exam_sets_v1', JSON.stringify(examSets));
-    } catch (e) {
-      console.warn('Failed to save exam sets', e);
+      localStorage.removeItem('a1_exam_sets_v1');
+    } catch {
+      // ignore
     }
-  }, [examSets]);
+  }, []);
 
   useEffect(() => {
     try {
-      localStorage.setItem('a1_osd_exam_sets_v1', JSON.stringify(osdExamSets));
+      localStorage.setItem('a1_osd_exam_sets_v22', JSON.stringify(osdExamSets));
     } catch (e) {
       console.warn('Failed to save ÖSD exam sets', e);
     }
+    osdExamSets.forEach((s) => {
+      void preloadExamSetImages(s);
+    });
   }, [osdExamSets]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('a1_candidate_details_v1', JSON.stringify(candidateDetails));
+    } catch (e) {
+      console.warn('Failed to save candidate details', e);
+    }
+  }, [candidateDetails]);
+
+  const updateCandidateDetails = (updates: Partial<CandidateDetails>) => {
+    setCandidateDetails((prev) => ({ ...prev, ...updates }));
+  };
 
   // Timer Tick
   useEffect(() => {
@@ -423,18 +526,10 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const selectModule = (mod: ExamModuleType) => {
     setSelectedModule(mod);
     setAnswerKeyModule(mod);
-    if (mod === 'OSD_SPRECHEN') {
-      const firstOsd = osdExamSets[0];
-      if (firstOsd) {
-        setSelectedExam(firstOsd);
-        setAnswerKeySerial(firstOsd.serialNumber);
-      }
-    } else {
-      const firstGoe = examSets[0];
-      if (firstGoe) {
-        setSelectedExam(firstGoe);
-        setAnswerKeySerial(firstGoe.serialNumber);
-      }
+    const firstOsd = osdExamSets[0];
+    if (firstOsd) {
+      setSelectedExam(firstOsd);
+      setAnswerKeySerial(firstOsd.serialNumber);
     }
   };
 
@@ -452,7 +547,7 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSpeakingSubmission('');
     setCurrentPartIndex(0);
     setLatestEvaluation(null);
-    setSecondsRemaining(15 * 60);
+    setSecondsRemaining(10 * 60);
     setIsTimerRunning(settings.strictExamTimer);
     navigateTo('EXAM_RUNNER');
   };
@@ -504,111 +599,144 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const resolveBatchSets = (scope: ExportScope, customSets?: ExamSet[]) => {
+  const resolveBatchSets = (_scope: ExportScope, customSets?: ExamSet[]) => {
     if (customSets && customSets.length > 0) return customSets;
-    if (scope === 'OSD_SPRECHEN') return osdExamSets;
-    if (scope === 'SPRECHEN') return examSets;
-    return selectedModule === 'OSD_SPRECHEN' ? osdExamSets : examSets;
+    return osdExamSets;
   };
 
-  const downloadPdf = (exam: ExamSet, scope: ExportScope = 'FULL_BOOKLET') => {
-    const res = ExamExportManager.printOrSaveA4Pdf(exam, scope, settings);
-    setDownloadResult(res);
-    return res;
-  };
-
-  const downloadDirectPdf = (
+  const downloadPdf = async (
     exam: ExamSet,
     scope: ExportScope = 'FULL_BOOKLET',
     overrideIncludeAnswers?: boolean
   ) => {
-    const res = ExamExportManager.downloadDirectPdf(
+    const res = await ExamExportManager.printOrSaveA4Pdf(
       exam,
       scope,
       settings,
+      candidateDetails,
       overrideIncludeAnswers
     );
     setDownloadResult(res);
     return res;
   };
 
-  const downloadSolutionPdf = (exam: ExamSet, scope: ExportScope = 'FULL_BOOKLET') => {
-    const res = ExamExportManager.downloadSolutionPdf(exam, scope, settings);
-    setDownloadResult(res);
-    return res;
-  };
-
-  const downloadDocx = (exam: ExamSet, scope: ExportScope = 'FULL_BOOKLET') => {
-    const res = ExamExportManager.downloadDocx(exam, scope, settings);
-    setDownloadResult(res);
-    return res;
-  };
-
-  const downloadHtml = (exam: ExamSet, scope: ExportScope = 'FULL_BOOKLET') => {
-    const res = ExamExportManager.downloadHtml(exam, scope, settings);
-    setDownloadResult(res);
-    return res;
-  };
-
-  const downloadBatchPdf = (
-    scope: ExportScope = selectedModule,
-    customSets?: ExamSet[],
-    overrideIncludeAnswers: boolean = false
+  const downloadDirectPdf = async (
+    exam: ExamSet,
+    scope: ExportScope = 'FULL_BOOKLET',
+    overrideIncludeAnswers?: boolean
   ) => {
-    const sets = resolveBatchSets(scope, customSets);
-    const res = ExamExportManager.printOrSaveModuleBatchPdf(
-      sets,
+    const res = await ExamExportManager.downloadDirectPdf(
+      exam,
       scope,
       settings,
+      overrideIncludeAnswers,
+      candidateDetails
+    );
+    setDownloadResult(res);
+    return res;
+  };
+
+  const downloadSolutionPdf = async (exam: ExamSet, scope: ExportScope = 'FULL_BOOKLET') => {
+    const res = await ExamExportManager.downloadSolutionPdf(exam, scope, settings);
+    setDownloadResult(res);
+    return res;
+  };
+
+  const downloadDocx = async (
+    exam: ExamSet,
+    scope: ExportScope = 'FULL_BOOKLET',
+    overrideIncludeAnswers?: boolean
+  ) => {
+    const res = await ExamExportManager.downloadDocx(
+      exam,
+      scope,
+      settings,
+      candidateDetails,
       overrideIncludeAnswers
     );
     setDownloadResult(res);
     return res;
   };
 
-  const downloadOmnibusPdf = (
-    scope: ExportScope = selectedModule,
-    customSets?: ExamSet[],
-    overrideIncludeAnswers: boolean = false
+  const downloadHtml = async (
+    exam: ExamSet,
+    scope: ExportScope = 'FULL_BOOKLET',
+    overrideIncludeAnswers?: boolean
   ) => {
-    const sets = resolveBatchSets(scope, customSets);
-    const res = ExamExportManager.downloadOmnibusPdf(
-      sets,
+    const res = await ExamExportManager.downloadHtml(
+      exam,
       scope,
       settings,
+      candidateDetails,
       overrideIncludeAnswers
     );
     setDownloadResult(res);
     return res;
   };
 
-  const downloadBatchDocx = (
+  const downloadBatchPdf = async (
     scope: ExportScope = selectedModule,
     customSets?: ExamSet[],
-    overrideIncludeAnswers: boolean = false
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport
   ) => {
     const sets = resolveBatchSets(scope, customSets);
-    const res = ExamExportManager.downloadModuleBatchDocx(
+    const res = await ExamExportManager.printOrSaveModuleBatchPdf(
       sets,
       scope,
       settings,
-      overrideIncludeAnswers
+      overrideIncludeAnswers,
+      candidateDetails
     );
     setDownloadResult(res);
     return res;
   };
 
-  const downloadBatchHtml = (
+  const downloadOmnibusPdf = async (
     scope: ExportScope = selectedModule,
     customSets?: ExamSet[],
-    overrideIncludeAnswers: boolean = false
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport
   ) => {
     const sets = resolveBatchSets(scope, customSets);
-    const res = ExamExportManager.downloadModuleBatchHtml(
+    const res = await ExamExportManager.downloadOmnibusPdf(
       sets,
       scope,
       settings,
-      overrideIncludeAnswers
+      overrideIncludeAnswers,
+      candidateDetails
+    );
+    setDownloadResult(res);
+    return res;
+  };
+
+  const downloadBatchDocx = async (
+    scope: ExportScope = selectedModule,
+    customSets?: ExamSet[],
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport
+  ) => {
+    const sets = resolveBatchSets(scope, customSets);
+    const res = await ExamExportManager.downloadModuleBatchDocx(
+      sets,
+      scope,
+      settings,
+      overrideIncludeAnswers,
+      candidateDetails
+    );
+    setDownloadResult(res);
+    return res;
+  };
+
+  const downloadBatchHtml = async (
+    scope: ExportScope = selectedModule,
+    customSets?: ExamSet[],
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport
+  ) => {
+    const sets = resolveBatchSets(scope, customSets);
+    const res = await ExamExportManager.downloadModuleBatchHtml(
+      sets,
+      scope,
+      settings,
+      overrideIncludeAnswers,
+      candidateDetails
     );
     setDownloadResult(res);
     return res;
@@ -617,14 +745,17 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const downloadBatchZip = async (
     scope: ExportScope = selectedModule,
     customSets?: ExamSet[],
-    overrideIncludeAnswers: boolean = false
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport,
+    onProgress?: (status: string) => void
   ) => {
     const sets = resolveBatchSets(scope, customSets);
     const res = await ExamExportManager.downloadModuleBatchZip(
       sets,
       scope,
       settings,
-      overrideIncludeAnswers
+      overrideIncludeAnswers,
+      candidateDetails,
+      onProgress
     );
     setDownloadResult(res);
     return res;
@@ -642,15 +773,57 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Exam Editor Handlers
   const updateExamSet = (updatedExam: ExamSet) => {
-    setExamSets((prev) =>
-      prev.map((e) => (e.serialNumber === updatedExam.serialNumber ? updatedExam : e))
-    );
     setOsdExamSets((prev) =>
       prev.map((e) => (e.serialNumber === updatedExam.serialNumber ? updatedExam : e))
     );
     setSelectedExam((prev) =>
       prev.serialNumber === updatedExam.serialNumber ? updatedExam : prev
     );
+  };
+
+  const addExamSet = (newExam: ExamSet, makeActive: boolean = true) => {
+    void preloadExamSetImages(newExam);
+    setOsdExamSets((prev) => {
+      const exists = prev.some((e) => e.serialNumber === newExam.serialNumber);
+      if (exists) {
+        return prev.map((e) => (e.serialNumber === newExam.serialNumber ? newExam : e));
+      }
+      return [...prev, newExam];
+    });
+    if (makeActive) {
+      setSelectedExam(newExam);
+      setAnswerKeySerial(newExam.serialNumber);
+    }
+  };
+
+  const deleteExamSet = (serialNumber: string) => {
+    setOsdExamSets((prev) => {
+      if (prev.length <= 1) return prev;
+      const filtered = prev.filter((e) => e.serialNumber !== serialNumber);
+      setSelectedExam((cur) =>
+        cur.serialNumber === serialNumber ? filtered[0] || cur : cur
+      );
+      return filtered;
+    });
+  };
+
+  const generateAiExamSet = async (
+    themePrompt: string,
+    visualMode: GeneratorVisualMode
+  ): Promise<ExamSet> => {
+    let nextNum = osdExamSets.length + 1;
+    const existingSerials = new Set(osdExamSets.map((s) => s.serialNumber));
+    let candidateSerial = `OSD-A1-SP-${String(nextNum).padStart(2, '0')}`;
+    while (existingSerials.has(candidateSerial)) {
+      nextNum += 1;
+      candidateSerial = `OSD-A1-SP-${String(nextNum).padStart(2, '0')}`;
+    }
+    return geminiService.generateStructuredExamSet({
+      themePrompt,
+      visualMode,
+      nextSetNumber: nextNum,
+      serialNumber: candidateSerial,
+    });
   };
 
   const resetExamSetToDefault = (serialNumber: string) => {
@@ -661,34 +834,32 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const resetAllExamsToDefault = () => {
-    setExamSets(EXAM_SETS);
     setOsdExamSets(OSD_EXAM_SETS);
-    setSelectedExam(selectedModule === 'OSD_SPRECHEN' ? OSD_EXAM_SETS[0] : EXAM_SETS[0]);
+    setSelectedExam(OSD_EXAM_SETS[0]);
     localStorage.removeItem('a1_exam_sets_v1');
     localStorage.removeItem('a1_osd_exam_sets_v1');
+    localStorage.removeItem('a1_osd_exam_sets_v2');
+    localStorage.removeItem('a1_osd_exam_sets_v3');
+    localStorage.removeItem('a1_osd_exam_sets_v4');
+    localStorage.removeItem('a1_osd_exam_sets_v5');
+    localStorage.removeItem('a1_osd_exam_sets_v6');
+    localStorage.removeItem('a1_osd_exam_sets_v7');
+    localStorage.removeItem('a1_osd_exam_sets_v8');
+    localStorage.removeItem('a1_osd_exam_sets_v9');
+    localStorage.removeItem('a1_osd_exam_sets_v10');
+    localStorage.removeItem('a1_osd_exam_sets_v20');
+    localStorage.removeItem('a1_osd_exam_sets_v21');
+    localStorage.removeItem('a1_osd_exam_sets_v22');
   };
 
-  const createNewExamSet = (board?: 'GOETHE' | 'OSD'): ExamSet => {
-    const isOsd = board ? board === 'OSD' : selectedModule === 'OSD_SPRECHEN';
-    if (isOsd) {
-      const newIdx = osdExamSets.length + 1;
-      const serial = `OSD-A1-CUSTOM-${newIdx < 10 ? '0' + newIdx : newIdx}`;
-      const base = JSON.parse(JSON.stringify(OSD_EXAM_SETS[0])) as ExamSet;
-      base.serialNumber = serial;
-      base.title = `ÖSD A1 Satz ${newIdx}: Individuelles Thema`;
-      base.theme = 'Neues Thema zur gezielten ÖSD A1 Sprechen-Vorbereitung';
-      setOsdExamSets((prev) => [...prev, base]);
-      setSelectedExam(base);
-      return base;
-    }
-
-    const newIdx = examSets.length + 1;
-    const serial = `DE-A1-CUSTOM-${newIdx < 10 ? '0' + newIdx : newIdx}`;
-    const base = JSON.parse(JSON.stringify(EXAM_SETS[0])) as ExamSet;
+  const createNewExamSet = (): ExamSet => {
+    const newIdx = osdExamSets.length + 1;
+    const serial = `OSD-A1-CUSTOM-${newIdx < 10 ? '0' + newIdx : newIdx}`;
+    const base = JSON.parse(JSON.stringify(OSD_EXAM_SETS[0])) as ExamSet;
     base.serialNumber = serial;
-    base.title = `Prüfungssatz ${newIdx}: Individuelles Thema`;
-    base.theme = 'Neues Thema zur gezielten A1 Vorbereitung';
-    setExamSets((prev) => [...prev, base]);
+    base.title = `ÖSD A1 Satz ${newIdx}: Individuelles Thema`;
+    base.theme = 'Neues Thema zur gezielten ÖSD A1 Sprechen-Vorbereitung';
+    setOsdExamSets((prev) => [...prev, base]);
     setSelectedExam(base);
     return base;
   };
@@ -697,7 +868,6 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     () => ({
       currentScreen,
       navigateTo,
-      examSets,
       osdExamSets,
       allExamSets,
       selectedExam,
@@ -705,6 +875,9 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
       selectedModule,
       selectModule,
       updateExamSet,
+      addExamSet,
+      deleteExamSet,
+      generateAiExamSet,
       resetExamSetToDefault,
       resetAllExamsToDefault,
       createNewExamSet,
@@ -746,6 +919,8 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updateSettings,
       toggleLanguage,
       setLanguage,
+      candidateDetails,
+      updateCandidateDetails,
       attempts,
       rawFormatInput,
       setRawFormatInput,
@@ -768,7 +943,6 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }),
     [
       currentScreen,
-      examSets,
       osdExamSets,
       allExamSets,
       selectedExam,
@@ -788,6 +962,7 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
       answerKeySelectedSerial,
       answerKeySelectedModule,
       settings,
+      candidateDetails,
       attempts,
       rawFormatInput,
       replicationOutput,

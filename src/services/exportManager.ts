@@ -1,22 +1,359 @@
 import JSZip from 'jszip';
 import {
-  getTeil2TopicLabel,
-  SPRECHEN_FOLIEN,
+  OSD_ANSWER_KEY_TIPS_EN,
   SPRECHEN_OVERVIEW_ROWS,
   SPRECHEN_RUBRIC_ROWS,
   SPRECHEN_TIMING,
 } from '../data/sprechenSpec';
 import { PdfGenerator } from './pdfGenerator';
-import { AppExamSettings, DownloadResult, ExamSet, ExportScope } from '../types/exam';
+import { ensureExamImagesReady, getExportImageSrc, OSD_ASSET_PATHS } from './osdImageCache';
+import { AppExamSettings, CandidateDetails, DownloadResult, ExamSet, ExportScope } from '../types/exam';
+import {
+  pairDialogueLines,
+  pairPictureQuestionAnswers,
+  pairTopicAnswers,
+  splitAnswerBlocksByPictures,
+} from '../utils/osdAnswerHelpers';
 
 export class ExamExportManager {
+  private static yieldToUi(ms = 16): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private static escapeHtml(value?: string): string {
+    if (!value) return '';
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  private static formatSituationHtml(text?: string): string {
+    const trimmed = (text || '').trim();
+    if (/^Situation:/i.test(trimmed)) {
+      const rest = trimmed.replace(/^Situation:\s*/i, '');
+      return `<strong style="color: #0f172a;">Situation:</strong> ${this.escapeHtml(rest)}`;
+    }
+    return this.escapeHtml(trimmed);
+  }
+
+  private static formatStyledDialogueHtml(text?: string): string {
+    if (!text) return '';
+    return text
+      .split('\n')
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return '<div style="height: 6px;"></div>';
+        if (/^(Examiner|Student):/i.test(trimmed)) {
+          const colonIdx = trimmed.indexOf(':');
+          const speaker = trimmed.slice(0, colonIdx + 1);
+          const rest = trimmed.slice(colonIdx + 1).trim();
+          return `<div style="margin-bottom: 3px;"><strong style="color: #b91c1c;">${this.escapeHtml(speaker)}</strong> ${this.escapeHtml(rest)}</div>`;
+        }
+        if (/^[1-4]\.\s+/.test(trimmed)) {
+          const m = trimmed.match(/^([1-4]\.\s+[^?]+\?)\s*(.*)$/);
+          if (m) {
+            return `<div style="margin-top: 6px;"><div style="font-weight: bold; color: #b91c1c;">${this.escapeHtml(m[1])}</div>${m[2] ? `<div>${this.escapeHtml(m[2])}</div>` : ''}</div>`;
+          }
+        }
+        if (/^(Bild|Picture)\s+\d+/i.test(trimmed)) {
+          return `<div style="margin-top: 10px; margin-bottom: 4px; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; font-weight: bold; text-transform: uppercase; color: #0f172a;">${this.escapeHtml(trimmed)}</div>`;
+        }
+        return `<div style="margin-bottom: 2px;">${this.escapeHtml(trimmed)}</div>`;
+      })
+      .join('');
+  }
+
+  private static renderSprechenSolutionCardsHtml(examSet: ExamSet, cardClass = 'osd-card'): string {
+    return examSet.sprechenTeile
+      .map((teil) => {
+        const isMultiImageTask = Boolean(teil.images && teil.images.length > 1);
+        const isTopicBubbleTask =
+          !isMultiImageTask &&
+          (teil.teilNumber === 1 || /^\s*•\s+/.test(teil.sampleDialogueOrSpeech));
+        const deBlocks =
+          isMultiImageTask && teil.images
+            ? splitAnswerBlocksByPictures(teil.sampleDialogueOrSpeech, teil.images)
+            : [];
+        const enBlocks =
+          isMultiImageTask && teil.images && teil.sampleDialogueOrSpeechEn
+            ? splitAnswerBlocksByPictures(teil.sampleDialogueOrSpeechEn, teil.images)
+            : [];
+
+        let singleBodyInnerHtml = '';
+        if (!isMultiImageTask) {
+          if (isTopicBubbleTask) {
+            const pairedTopics = pairTopicAnswers(
+              teil.sampleDialogueOrSpeech,
+              teil.sampleDialogueOrSpeechEn
+            );
+            singleBodyInnerHtml = pairedTopics
+              .map(
+                (topic, idx) => `
+                  <div style="padding-bottom: ${
+                    idx < pairedTopics.length - 1 ? '8px' : '0'
+                  }; margin-bottom: ${
+                    idx < pairedTopics.length - 1 ? '8px' : '0'
+                  }; border-bottom: ${
+                    idx < pairedTopics.length - 1 ? '1px solid #e2e8f0' : 'none'
+                  };">
+                    <div style="margin-bottom: 3px;">
+                      <strong style="display: inline-block; border: 1px solid #94a3b8; border-radius: 12px; background: #ffffff; padding: 1px 8px; font-size: 8.5pt; color: #0f172a;">${this.escapeHtml(
+                        topic.topicDe.replace(/^•\s+/, '')
+                      )}</strong>
+                      ${
+                        topic.topicEn
+                          ? `<span style="margin-left: 6px; font-size: 8pt; font-style: italic; color: #64748b;">(${this.escapeHtml(
+                              topic.topicEn.replace(/^•\s+/, '')
+                            )})</span>`
+                          : ''
+                      }
+                    </div>
+                    <div style="color: #1e293b; font-size: 9pt; line-height: 1.4;">${this.escapeHtml(
+                      topic.answerDe
+                    )}</div>
+                    ${
+                      topic.answerEn
+                        ? `<div style="margin-top: 3px; padding-left: 8px; border-left: 2px solid #cbd5e1; color: #475569; font-style: italic; font-size: 8.3pt; line-height: 1.38;">${this.escapeHtml(
+                            topic.answerEn
+                          )}</div>`
+                        : ''
+                    }
+                  </div>
+                `
+              )
+              .join('');
+          } else {
+            const pairedTurns = pairDialogueLines(
+              teil.sampleDialogueOrSpeech,
+              teil.sampleDialogueOrSpeechEn
+            );
+            singleBodyInnerHtml = pairedTurns
+              .map(
+                (turn) => `
+                  <div style="margin-bottom: 6px;">
+                    <div style="color: #1e293b;">${this.formatStyledDialogueHtml(turn.deLine)}</div>
+                    ${
+                      turn.enLine
+                        ? `<div style="margin-top: 2px; padding-left: 8px; border-left: 2px solid #cbd5e1; color: #475569; font-style: italic; font-size: 8.3pt; line-height: 1.35;">${this.escapeHtml(
+                            turn.enLine
+                          )}</div>`
+                        : ''
+                    }
+                  </div>
+                `
+              )
+              .join('');
+          }
+        }
+
+        const bodyHtml =
+          isMultiImageTask && teil.images
+            ? teil.images
+                .map((pic, pIdx) => {
+                  const picNum = pic.number || pIdx + 1;
+                  const blockDe = deBlocks[pIdx] || '';
+                  const blockEn = enBlocks[pIdx] || '';
+                  const pairedBlock = pairPictureQuestionAnswers(blockDe, blockEn);
+                  const itemsHtml = pairedBlock.items
+                    .map((item) => {
+                      const enText = item.questionEn
+                        ? `${item.questionEn} ${item.answerEn || ''}`.trim()
+                        : item.answerEn || item.rawEn || '';
+                      const deHtml = item.questionDe
+                        ? `<div style="font-weight: bold; color: #b91c1c; font-size: 8.8pt;">${this.escapeHtml(
+                            item.questionDe
+                          )}</div>${
+                            item.answerDe
+                              ? `<div style="color: #1e293b; font-size: 8.8pt;">${this.escapeHtml(
+                                  item.answerDe
+                                )}</div>`
+                              : ''
+                          }`
+                        : `<div style="color: #1e293b;">${this.formatStyledDialogueHtml(
+                            item.rawDe
+                          )}</div>`;
+                      return `
+                        <div style="margin-top: 6px;">
+                          ${deHtml}
+                          ${
+                            enText
+                              ? `<div style="margin-top: 2px; padding-left: 8px; border-left: 2px solid #cbd5e1; color: #475569; font-style: italic; font-size: 8pt; line-height: 1.35;">${this.escapeHtml(
+                                  enText
+                                )}</div>`
+                              : ''
+                          }
+                        </div>
+                      `;
+                    })
+                    .join('');
+
+                  return `
+                    <div style="border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px; background: #f8fafc; margin-bottom: ${
+                      pIdx < teil.images!.length - 1 ? '10px' : '0'
+                    };">
+                      <table style="width: 100%; border-collapse: collapse;">
+                        <tr>
+                          <td style="width: 210px; vertical-align: top; padding-right: 12px;">
+                            <div style="display: inline-block; width: 20px; height: 20px; line-height: 20px; text-align: center; background: #525252; color: #ffffff; font-size: 9pt; font-weight: bold;">${picNum}</div>
+                            <div style="width: 198px; height: 148px; border: 1px solid #94a3b8; border-radius: 8px; overflow: hidden; background: #ffffff;">
+                              <img src="${getExportImageSrc(pic.imageUrl)}" alt="${this.escapeHtml(
+                    pic.label || `Bild ${picNum}`
+                  )}" style="width: 100%; height: 100%; object-fit: contain; display: block;" />
+                            </div>
+                          </td>
+                          <td style="vertical-align: top;">
+                            ${
+                              pairedBlock.headingDe
+                                ? `<div style="border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 4px;">
+                                    <div style="font-weight: bold; text-transform: uppercase; color: #0f172a; font-size: 8.8pt;">${this.escapeHtml(
+                                      pairedBlock.headingDe
+                                    )}</div>
+                                    ${
+                                      pairedBlock.headingEn
+                                        ? `<div style="font-size: 8pt; font-style: italic; color: #64748b;">${this.escapeHtml(
+                                            pairedBlock.headingEn
+                                          )}</div>`
+                                        : ''
+                                    }
+                                  </div>`
+                                : `<div style="font-size: 8pt; font-weight: bold; text-transform: uppercase; color: #475569; margin-bottom: 4px;">Bild ${picNum} &middot; Musterbeispiel &amp; Redemittel:</div>`
+                            }
+                            ${itemsHtml}
+                          </td>
+                        </tr>
+                      </table>
+                    </div>
+                  `;
+                })
+                .join('')
+            : `
+              ${
+                teil.images && teil.images.length > 0
+                  ? `<div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+                      ${teil.images
+                        .map(
+                          (img) => `
+                        <div style="border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px; background: #ffffff; flex: 1; min-width: 140px; text-align: center;">
+                          <img src="${getExportImageSrc(img.imageUrl)}" alt="${this.escapeHtml(
+                            img.label
+                          )}" style="max-height: 110px; max-width: 100%; width: auto; height: auto; display: block; margin: 0 auto;" />
+                        </div>`
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+              <div class="osd-inset-box" style="background: #f8fafc; border-color: #cbd5e1; margin-bottom: 0;">
+                <div style="font-size: 8.5pt; font-weight: bold; text-transform: uppercase; color: #475569; margin-bottom: 6px;">Musterbeispiel &amp; Redemittel (DE / EN):</div>
+                ${singleBodyInnerHtml}
+              </div>
+            `;
+
+        const phrasesHtml =
+          teil.usefulPhrases && teil.usefulPhrases.length > 0
+            ? `
+              <div style="margin-top: 10px; border-top: 1px solid #e2e8f0; padding-top: 8px;">
+                <div style="font-size: 8pt; font-weight: bold; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin-bottom: 5px;">
+                  N&uuml;tzliche Redemittel / Useful Phrases (DE / EN):
+                </div>
+                ${teil.usefulPhrases
+                  .map((phrase, pIdx) => {
+                    const phraseEn = teil.usefulPhrasesEn?.[pIdx];
+                    return `
+                      <div style="border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; padding: 5px 8px; margin-bottom: 5px;">
+                        <div style="font-size: 8.5pt; font-weight: bold; color: #0f172a; line-height: 1.35;">${this.escapeHtml(
+                          phrase
+                        )}</div>
+                        ${
+                          phraseEn
+                            ? `<div style="margin-top: 2px; padding-left: 8px; border-left: 2px solid #cbd5e1; font-size: 7.8pt; font-style: italic; color: #475569; line-height: 1.32;">${this.escapeHtml(
+                                phraseEn
+                              )}</div>`
+                            : ''
+                        }
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            `
+            : '';
+
+        return `
+          <div class="${cardClass}">
+            <table class="osd-dotted-banner" style="margin-bottom: 0;">
+              <tr>
+                <td style="text-align: left;">${this.escapeHtml(teil.title)}</td>
+                <td style="text-align: right; font-weight: normal; color: #475569; font-size: 8.5pt;">Musterl&ouml;sung &middot; max. 25 Punkte</td>
+              </tr>
+            </table>
+            <div class="osd-card-body">
+              ${bodyHtml}
+              ${phrasesHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  private static renderSprechenTipsHtml(cardClass = 'osd-card'): string {
+    return `
+      <div class="${cardClass}" style="border-color: #f59e0b;">
+        <table class="osd-dotted-banner" style="margin-bottom: 0; background: #fffbeb;">
+          <tr>
+            <td style="text-align: left; color: #0f172a;">${this.escapeHtml(
+              OSD_ANSWER_KEY_TIPS_EN.title.toUpperCase()
+            )}</td>
+          </tr>
+        </table>
+        <div class="osd-card-body">
+          <div style="font-size: 8.3pt; font-style: italic; color: #475569; margin-bottom: 8px;">
+            ${this.escapeHtml(OSD_ANSWER_KEY_TIPS_EN.subtitle)}
+          </div>
+          ${OSD_ANSWER_KEY_TIPS_EN.groups
+            .map(
+              (group, gIdx) => `
+              <div style="margin-top: ${gIdx > 0 ? '10px' : '0'}; padding-top: ${
+                gIdx > 0 ? '8px' : '0'
+              }; border-top: ${gIdx > 0 ? '1px solid #e2e8f0' : 'none'};">
+                <div style="font-weight: bold; color: #1e3a8a; font-size: 9pt; margin-bottom: 4px;">
+                  ${this.escapeHtml(group.heading)}
+                </div>
+                <ul style="margin: 0; padding-left: 16px; color: #334155; font-size: 8.3pt; line-height: 1.42;">
+                  ${group.items
+                    .map(
+                      (item) => `
+                    <li style="margin-bottom: 3px;">
+                      <strong style="color: #0f172a;">${this.escapeHtml(item.label)}:</strong>
+                      ${this.escapeHtml(item.detail)}
+                    </li>
+                  `
+                    )
+                    .join('')}
+                </ul>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+
   private static readonly OSD_SPRECHEN_CSS = `
     .osd-page {
       position: relative;
+      box-sizing: border-box;
       background: #ffffff;
-      max-width: 780px;
-      margin: 0 auto 30px auto;
-      padding: 16px 18px 18px 18px;
+      width: 210mm;
+      max-width: 100%;
+      min-height: 297mm;
+      margin: 0 auto 24px auto;
+      padding: 12mm 14mm 14mm 14mm;
       color: #0f172a;
       font-family: Arial, Helvetica, sans-serif;
     }
@@ -140,9 +477,11 @@ export class ExamExportManager {
       color: #0f172a;
     }
     .osd-card {
-      border: 1.5px solid #0f172a;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
       background: #ffffff;
       margin-bottom: 14px;
+      overflow: hidden;
     }
     .osd-q-item {
       page-break-inside: avoid;
@@ -154,6 +493,19 @@ export class ExamExportManager {
       font-size: 9.5pt;
       font-weight: bold;
       letter-spacing: 0.3px;
+    }
+    .osd-dotted-banner {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1.5px solid #334155;
+      background: #f1f5f9;
+      margin-bottom: 10px;
+    }
+    .osd-dotted-banner td {
+      padding: 6px 10px;
+      font-size: 10pt;
+      font-weight: bold;
+      color: #0f172a;
     }
     .osd-card-body {
       padding: 13px 16px;
@@ -441,7 +793,8 @@ export class ExamExportManager {
     scope: ExportScope,
     setIndex: number = 1,
     startWithBreak: boolean = false,
-    totalPagesLabel?: number
+    totalPagesLabel?: number,
+    candidateDetails?: CandidateDetails
   ): string {
     const isOsd = scope === 'OSD_SPRECHEN';
     const scopeShort = isOsd ? 'ÖSD Sprechen' : 'Modul Sprechen';
@@ -450,11 +803,11 @@ export class ExamExportManager {
       : 'MODUL SPRECHEN (M&Uuml;NDLICHER AUSDRUCK)';
     const formCode = SPRECHEN_TIMING.osdCode;
     const versionCode = SPRECHEN_TIMING.versionCode;
-    const timingVal = `ca. ${SPRECHEN_TIMING.examMinutes} Minuten (3 Teile)`;
+    const timingVal = `insgesamt ca. ${SPRECHEN_TIMING.examMinutes} Minuten (Aufgabe 1&ndash;3)`;
     const pointsVal = `${SPRECHEN_TIMING.totalPoints} Punkte (ab ${SPRECHEN_TIMING.passingPoints} P. bestanden)`;
 
     const conciseRules = [
-      '<strong>Pr&uuml;fungsformat A1:</strong> Die m&uuml;ndliche Pr&uuml;fung umfasst 3 Teile (Sich vorstellen, Informationen erfragen/geben bzw. Bildimpuls, Bitten/Planen).',
+      '<strong>Pr&uuml;fungsformat &Ouml;SD A1:</strong> Aufgabe 1 (Sich vorstellen &mdash; 4 Themen aus 6 w&auml;hlen), Aufgabe 2 (Situationen beschreiben &mdash; 1 aus 3 Bildern), Aufgabe 3 (Miteinander sprechen &mdash; Alltagssituation).',
       '<strong>Vortragsweise:</strong> Sprechen Sie freundlich, deutlich und in vollst&auml;ndigen, einfachen A1-S&auml;tzen mit Ihrer Gespr&auml;chspartnerin / Ihrem Gespr&auml;chspartner.',
       '<strong>Reglement:</strong> W&ouml;rterb&uuml;cher, Mobiltelefone, Smartwatches und sonstige Hilfsmittel sind nicht gestattet.',
     ];
@@ -467,10 +820,23 @@ export class ExamExportManager {
       points: r.maxPoints,
     }));
 
-    const charBoxes = (count: number) =>
-      Array.from({ length: count }, () => `<span class="osd-char-box">&nbsp;</span>`).join('');
-    const dateBoxes = () =>
-      `${charBoxes(2)}<span class="osd-char-dot">.</span>${charBoxes(2)}<span class="osd-char-dot">.</span>${charBoxes(4)}`;
+    const charBoxes = (count: number, fillText: string = '') => {
+      const clean = fillText.replace(/[^0-9A-Za-z]/g, '');
+      return Array.from({ length: count }, (_, idx) => {
+        const ch = clean[idx] ? this.escapeHtml(clean[idx]) : '&nbsp;';
+        return `<span class="osd-char-box" style="text-align:center;line-height:20px;font-weight:bold;font-size:9pt;color:#0f172a;">${ch}</span>`;
+      }).join('');
+    };
+    const dateBoxes = (birthDate: string = '') => {
+      const clean = birthDate.replace(/[^0-9]/g, '');
+      return `${charBoxes(2, clean.slice(0, 2))}<span class="osd-char-dot">.</span>${charBoxes(2, clean.slice(2, 4))}<span class="osd-char-dot">.</span>${charBoxes(4, clean.slice(4, 8))}`;
+    };
+
+    const candLastName = this.escapeHtml(candidateDetails?.lastName);
+    const candFirstName = this.escapeHtml(candidateDetails?.firstName);
+    const candCenterDate = this.escapeHtml(
+      [candidateDetails?.examCenter, candidateDetails?.examDate].filter(Boolean).join(' · ')
+    );
 
     const pageFooterRight = totalPagesLabel
       ? `Seite 1 von ${totalPagesLabel}`
@@ -490,23 +856,23 @@ export class ExamExportManager {
               <span class="osd-form-code">${formCode}</span>
             </td>
             <td style="width: 52%;">
-              <div class="osd-center-bar">Goethe-Zertifikat A1 / &Ouml;SD A1 &middot; ${scopeShort}</div>
+              <div class="osd-center-bar">&Ouml;SD Zertifikat A1 &middot; ${scopeShort}</div>
             </td>
             <td style="width: 24%;">
-              <div class="osd-gi-brand">GOETHE-INSTITUT</div>
+              <div class="osd-gi-brand">&Ouml;SD ZERTIFIKAT A1</div>
               <div class="osd-gi-cert">ZERTIFIZIERT &middot; CEFR A1</div>
             </td>
           </tr>
         </table>
-        <div class="osd-breadcrumb">TITELBLATT &amp; PR&Uuml;FUNGS&Uuml;BERSICHT &middot; SATZ ${setIndex} &middot; ${examSet.serialNumber}</div>
+        <div class="osd-breadcrumb">TITELBLATT &amp; PR&Uuml;FUNGS&Uuml;BERSICHT &middot; SATZ ${setIndex} &middot; ${this.escapeHtml(examSet.serialNumber)}</div>
 
         <!-- Compact Header Banner with A1 Badge -->
         <div class="osd-hero-banner" style="padding: 12px 16px; margin-bottom: 10px;">
           <table style="width: 100%; border-collapse: collapse;">
             <tr>
               <td style="vertical-align: middle;">
-                <div class="osd-hero-title" style="font-size: 14.5pt; margin-bottom: 3px;">GOETHE-ZERTIFIKAT A1 / &Ouml;SD ZERTIFIKAT A1</div>
-                <div class="osd-hero-meta" style="font-size: 8.8pt;">${scopeModuleLabel} &middot; ${examSet.serialNumber} &middot; Thema: ${examSet.theme}</div>
+                <div class="osd-hero-title" style="font-size: 14.5pt; margin-bottom: 3px;">&Ouml;SD ZERTIFIKAT A1 &middot; SPRECHEN</div>
+                <div class="osd-hero-meta" style="font-size: 8.8pt;">${scopeModuleLabel} &middot; ${this.escapeHtml(examSet.serialNumber)} &middot; Thema: ${this.escapeHtml(examSet.theme)}</div>
               </td>
               <td style="width: 62px; text-align: right; vertical-align: middle;">
                 <div style="display: inline-block; border: 2px solid #f59e0b; padding: 5px 12px; font-size: 13pt; font-weight: 900; color: #ffffff;">A1</div>
@@ -523,31 +889,31 @@ export class ExamExportManager {
               <tr>
                 <td style="padding: 5px 8px 6px 8px;">
                   <span class="osd-cand-label" style="margin-bottom: 6px;">Familienname / Nachname:</span>
-                  <div class="osd-cand-line" style="height: 14px;"></div>
+                  <div class="osd-cand-line" style="height: 16px; font-size: 9.5pt; font-weight: bold; color: #0f172a;">${candLastName || '&nbsp;'}</div>
                 </td>
                 <td style="padding: 5px 8px 6px 8px;">
                   <span class="osd-cand-label" style="margin-bottom: 6px;">Vorname(n):</span>
-                  <div class="osd-cand-line" style="height: 14px;"></div>
+                  <div class="osd-cand-line" style="height: 16px; font-size: 9.5pt; font-weight: bold; color: #0f172a;">${candFirstName || '&nbsp;'}</div>
                 </td>
               </tr>
               <tr>
                 <td style="padding: 5px 8px 6px 8px;">
                   <span class="osd-cand-label" style="margin-bottom: 5px;">Teilnehmernummer (ID):</span>
-                  <div>${charBoxes(8)}</div>
+                  <div>${charBoxes(8, candidateDetails?.candidateId || '')}</div>
                 </td>
                 <td style="padding: 5px 8px 6px 8px;">
                   <span class="osd-cand-label" style="margin-bottom: 5px;">Geburtsdatum (TT.MM.JJJJ):</span>
-                  <div>${dateBoxes()}</div>
+                  <div>${dateBoxes(candidateDetails?.birthDate || '')}</div>
                 </td>
               </tr>
               <tr>
                 <td style="padding: 5px 8px 6px 8px;">
                   <span class="osd-cand-label" style="margin-bottom: 6px;">Pr&uuml;fungszentrum / Pr&uuml;fungsdatum:</span>
-                  <div class="osd-cand-line" style="height: 14px;"></div>
+                  <div class="osd-cand-line" style="height: 16px; font-size: 9pt; font-weight: bold; color: #0f172a;">${candCenterDate || '&nbsp;'}</div>
                 </td>
                 <td style="padding: 5px 8px 6px 8px;">
                   <span class="osd-cand-label" style="margin-bottom: 6px;">Unterschrift Teilnehmer/-in:</span>
-                  <div class="osd-cand-line" style="height: 14px;"></div>
+                  <div class="osd-cand-line" style="height: 16px;">&nbsp;</div>
                 </td>
               </tr>
             </table>
@@ -559,15 +925,15 @@ export class ExamExportManager {
           <tr>
             <td style="padding: 6px 10px;">
               <div class="osd-timing-kicker">Arbeitszeit</div>
-              <div class="osd-timing-val" style="font-size: 8.8pt;">${timingVal}</div>
+              <div class="osd-timing-val" style="font-size: 8.6pt;">${timingVal}</div>
             </td>
             <td style="padding: 6px 10px;">
               <div class="osd-timing-kicker">Bewertung &amp; Ziel</div>
-              <div class="osd-timing-val" style="font-size: 8.8pt;">${pointsVal}</div>
+              <div class="osd-timing-val" style="font-size: 8.6pt;">${pointsVal}</div>
             </td>
             <td style="padding: 6px 10px;">
               <div class="osd-timing-kicker">Hilfsmittel</div>
-              <div class="osd-timing-val" style="font-size: 8.8pt;">Keine Hilfsmittel erlaubt</div>
+              <div class="osd-timing-val" style="font-size: 8.6pt;">Keine Hilfsmittel erlaubt</div>
             </td>
           </tr>
         </table>
@@ -636,7 +1002,7 @@ export class ExamExportManager {
 
         <table class="osd-footer-table" style="margin-top: 10px;">
           <tr>
-            <td style="width: 34%; text-align: left;">${versionCode} &middot; ${examSet.serialNumber}</td>
+            <td style="width: 34%; text-align: left;">${versionCode} &middot; ${this.escapeHtml(examSet.serialNumber)}</td>
             <td style="width: 36%; text-align: center; font-style: italic;">Aufgabenheft erst nach Aufforderung umbl&auml;ttern</td>
             <td style="width: 30%; text-align: right; font-weight: bold; color: #334155;">${pageFooterRight}</td>
           </tr>
@@ -651,7 +1017,8 @@ export class ExamExportManager {
     startWithBreak: boolean = false,
     _includeAnswers: boolean = false,
     pageOffset: number = 0,
-    totalPagesCount: number = 3
+    totalPagesCount: number = 3,
+    _candidateDetails?: CandidateDetails
   ): string {
     const teil1 = examSet.sprechenTeile[0];
     const teil2 = examSet.sprechenTeile[1];
@@ -669,10 +1036,10 @@ export class ExamExportManager {
             <span class="osd-form-code">${SPRECHEN_TIMING.osdCode}</span>
           </td>
           <td style="width: 52%;">
-            <div class="osd-center-bar">Goethe-Zertifikat A1 / &Ouml;SD A1 &middot; Modul Sprechen</div>
+            <div class="osd-center-bar">&Ouml;SD Zertifikat A1 &middot; &Ouml;SD Sprechen</div>
           </td>
           <td style="width: 24%;">
-            <div class="osd-gi-brand">GOETHE-INSTITUT</div>
+            <div class="osd-gi-brand">&Ouml;SD ZERTIFIKAT A1</div>
             <div class="osd-gi-cert">ZERTIFIZIERT &middot; CEFR A1</div>
           </td>
         </tr>
@@ -680,181 +1047,176 @@ export class ExamExportManager {
       <div class="osd-breadcrumb">${breadcrumb}</div>
     `;
 
+    const renderCandidateStrip = () => `
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 14px;">
+        <tr>
+          <td colspan="2" style="vertical-align: middle;">
+            <div style="width: 260px; border: 1px solid #94a3b8; border-radius: 5px; background: #e2e8f0; padding: 3px 10px; height: 26px;">
+              <div style="display: inline-block; background: #ffffff; border: 1px solid #64748b; border-radius: 999px; padding: 2px 8px; margin-top: -4px;">
+                <img src="${getExportImageSrc(OSD_ASSET_PATHS.sprechenIcon)}" alt="Sprechen" style="height: 22px; width: auto; display: block;" />
+              </div>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding-top: 6px; font-size: 14pt; font-weight: 900; color: #0f172a;">
+            Sprechen
+          </td>
+          <td style="padding-top: 6px; text-align: right; font-size: 9pt; font-weight: bold; color: #1e293b;">
+            insgesamt ca. 10 Minuten, max. 25 Punkte
+          </td>
+        </tr>
+      </table>
+    `;
+
+    const renderDottedBanner = (title: string, rightLabel?: string) => `
+      <table class="osd-dotted-banner">
+        <tr>
+          <td style="text-align: left;">${this.escapeHtml(title)}</td>
+          ${
+            rightLabel
+              ? `<td style="text-align: right; font-weight: normal; color: #475569; font-size: 8.8pt;">${this.escapeHtml(rightLabel)}</td>`
+              : ''
+          }
+        </tr>
+      </table>
+    `;
+
     const renderFooter = (centerNote: string, pageLabel: string) => `
       <table class="osd-footer-table">
         <tr>
-          <td style="width: 34%; text-align: left;">${SPRECHEN_TIMING.versionCode} &middot; ${examSet.serialNumber}</td>
+          <td style="width: 34%; text-align: left;">${SPRECHEN_TIMING.versionCode} &middot; ${this.escapeHtml(examSet.serialNumber)}</td>
           <td style="width: 36%; text-align: center; font-style: italic;">${centerNote}</td>
           <td style="width: 30%; text-align: right; font-weight: bold; color: #334155;">${pageLabel}</td>
         </tr>
       </table>
     `;
 
-    const renderNotesRows = (rows: number) =>
-      Array.from({ length: rows }, (_, idx) => `
-        <tr>
-          <td style="width: 28px; text-align: center; border-right: 1px solid #cbd5e1; color: #64748b; font-weight: bold;">${idx + 1}</td>
-          <td></td>
-        </tr>
-      `).join('');
+    const teil1ImgUrl = teil1?.images?.[0]?.imageUrl || OSD_ASSET_PATHS.aufgabe1Bubbles;
+    const teil2Pics =
+      teil2?.images && teil2.images.length > 0
+        ? teil2.images
+        : [
+            { id: 'b1', number: 1, label: 'Bild 1', imageUrl: OSD_ASSET_PATHS.aufgabe2Bild1 },
+            { id: 'b2', number: 2, label: 'Bild 2', imageUrl: OSD_ASSET_PATHS.aufgabe2Bild2 },
+            { id: 'b3', number: 3, label: 'Bild 3', imageUrl: OSD_ASSET_PATHS.aufgabe2Bild3 },
+          ];
+    const teil3ImgUrl = teil3?.images?.[0]?.imageUrl || OSD_ASSET_PATHS.aufgabe3Rollenspiel;
+
+    const renderCornerTabPic = (pic: { id: string; number?: number; imageUrl: string }, idx: number) => `
+      <div style="text-align: left; width: 268px;">
+        <div style="display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; background: #525252; color: #ffffff; font-size: 9.5pt; font-weight: bold;">${pic.number || idx + 1}</div>
+        <div style="width: 268px; height: 201px; border: 1px solid #94a3b8; border-radius: 10px; overflow: hidden; background: #ffffff; box-shadow: 0 2px 6px rgba(15,23,42,0.08);">
+          <img src="${getExportImageSrc(pic.imageUrl)}" alt="Bild ${pic.number || idx + 1}" style="width: 100%; height: 100%; object-fit: contain; display: block;" />
+        </div>
+      </div>
+    `;
 
     return `
-      <!-- SPRECHEN TEIL 1 -->
+      <!-- SPRECHEN AUFGABE 1 -->
       ${
         teil1
           ? `
         <div class="osd-page ${startWithBreak ? 'page-break-before' : ''}">
-          ${renderMasthead(`${teil1.title.toUpperCase()} &middot; ${examSet.serialNumber}`)}
+          ${renderMasthead(`${this.escapeHtml(teil1.title).toUpperCase()} &middot; ${this.escapeHtml(examSet.serialNumber)}`)}
+          ${renderCandidateStrip()}
+          ${renderDottedBanner(teil1.title)}
 
-          <div class="osd-card">
-            <div class="osd-card-header">${teil1.title.toUpperCase()} (ca. ${teil1.durationMinutes} Min. &middot; max. 30 Punkte)</div>
-            <div class="osd-card-body">
-              <div class="osd-section-label">SITUATION &amp; KONTEXT:</div>
-              <p style="margin: 0 0 12px 0;">${teil1.promptContent}</p>
+          <p style="margin: 0 0 14px 0; font-size: 10pt; line-height: 1.48; color: #1e293b;">
+            ${this.formatSituationHtml(teil1.instruction)}
+          </p>
 
-              <div class="osd-section-label">LEITPUNKTE &ndash; Alle Punkte besprechen:</div>
-              <table class="osd-point-table">
-                ${teil1.bulletPoints
-                  .map(
-                    (bp, idx) => `
-                  <tr>
-                    <td style="width: 26px;"><span class="osd-num-badge">${idx + 1}</span></td>
-                    <td style="font-weight: bold; color: #0f172a; font-size: 9.5pt;">${bp}</td>
-                  </tr>
-                `
-                  )
-                  .join('')}
-              </table>
-
-              <div class="osd-hint-line">
-                Hinweis: ${teil1.instruction}
-              </div>
-            </div>
+          <div style="border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px; background: #ffffff; text-align: center; margin-bottom: 14px;">
+            <img src="${getExportImageSrc(teil1ImgUrl)}" alt="Aufgabe 1 Themenblasen" style="max-width: 100%; max-height: 310px; width: auto; height: auto; display: block; margin: 0 auto; border-radius: 8px;" />
           </div>
 
-          <div class="osd-section-label" style="margin-top: 12px;">NOTIZEN TEIL 1 (Stichpunkte):</div>
-          <table class="osd-notes-table">
-            ${renderNotesRows(14)}
-          </table>
+          ${
+            teil1.bulletPoints && teil1.bulletPoints.length > 0
+              ? `<ul style="margin: 0 0 14px 18px; padding: 0; font-size: 9.5pt; color: #1e293b; line-height: 1.45;">
+                  ${teil1.bulletPoints.map((bp) => `<li>${this.escapeHtml(bp)}</li>`).join('')}
+                </ul>`
+              : ''
+          }
 
-          ${renderFooter('Ende von Teil 1', `Seite ${1 + pageOffset} von ${totalPagesCount}`)}
+          ${renderFooter('Aufgabe 1 &middot; Aufgabenbogen', `Seite ${1 + pageOffset} von ${totalPagesCount}`)}
         </div>
       `
           : ''
       }
 
-      <!-- SPRECHEN TEIL 2 (5 FOLIEN) -->
+      <!-- SPRECHEN AUFGABE 2 -->
       ${
         teil2
           ? `
         <div class="osd-page page-break-before">
-          ${renderMasthead(`${teil2.title.toUpperCase()} &middot; ${examSet.serialNumber}`)}
+          ${renderMasthead(`${this.escapeHtml(teil2.title).toUpperCase()} &middot; ${this.escapeHtml(examSet.serialNumber)}`)}
+          ${renderDottedBanner(teil2.title, 'insgesamt 25 Punkte')}
 
-          <div class="osd-card">
-            <div class="osd-card-header">${teil2.title.toUpperCase()} (ca. ${teil2.durationMinutes} Min. &middot; max. 35 Punkte)</div>
-            <div class="osd-card-body">
-              <div class="osd-inset-box">
-                <div class="osd-section-label" style="margin-bottom: 6px;">THEMENWAHL (W&auml;hlen Sie Thema A oder Thema B):</div>
-                <div style="margin-bottom: 6px; font-size: 9.5pt; line-height: 1.45;">
-                  <div><strong>&#x25A1; Thema A: ${getTeil2TopicLabel(teil2, examSet.theme)}</strong></div>
-                  <div style="margin-top: 2px;">&#x25A1; Thema B: Alltag &amp; Gesellschaft (Alternativthema)</div>
-                </div>
-                <div style="font-size: 8.5pt; color: #475569; font-style: italic;">${teil2.promptContent}</div>
-              </div>
+          <p style="margin: 0 0 8px 0; font-size: 10pt; line-height: 1.48; color: #1e293b;">
+            ${this.formatSituationHtml(teil2.instruction)}
+          </p>
 
-              <div class="osd-section-label">STRUKTUR (5 PUNKTE):</div>
-              ${SPRECHEN_FOLIEN.map(
-                (folie) => `
-                <div class="osd-slide-card">
-                  <div class="osd-slide-head">
-                    <span class="osd-num-badge" style="margin-right: 7px;">${folie.folieNumber}</span>
-                    <span>${folie.title}</span>
-                  </div>
-                  <div class="osd-slide-body">
-                    <p class="osd-slide-cue">${folie.cue}</p>
-                    <div class="osd-slide-line">Notizen:</div>
-                    <div class="osd-slide-line"></div>
-                    <div class="osd-slide-line"></div>
-                  </div>
-                </div>
-              `
-              ).join('')}
-            </div>
-          </div>
+          <ul style="margin: 0 0 14px 22px; padding: 0; color: #0f172a; font-size: 9.8pt; line-height: 1.55;">
+            ${teil2.bulletPoints.map((bp) => `<li>${this.escapeHtml(bp)}</li>`).join('')}
+          </ul>
 
-          ${renderFooter('Ende von Teil 2', `Seite ${2 + pageOffset} von ${totalPagesCount}`)}
+          <!-- PDF Page 11 2+1 Grid with Square Dark-Gray Corner Tabs & Zero Spoiler Captions -->
+          <table style="width: 100%; border-collapse: separate; border-spacing: 16px 14px; margin: 0 -16px 8px -16px;">
+            <tr>
+              <td style="width: 50%; vertical-align: top;">
+                ${teil2Pics[0] ? renderCornerTabPic(teil2Pics[0], 0) : ''}
+              </td>
+              <td style="width: 50%; vertical-align: top;">
+                ${teil2Pics[1] ? renderCornerTabPic(teil2Pics[1], 1) : ''}
+              </td>
+            </tr>
+            ${
+              teil2Pics[2]
+                ? `<tr>
+                    <td style="width: 50%; vertical-align: top;">
+                      ${renderCornerTabPic(teil2Pics[2], 2)}
+                    </td>
+                    <td style="width: 50%;"></td>
+                  </tr>`
+                : ''
+            }
+          </table>
+
+          ${renderFooter('Aufgabe 2 &middot; Aufgabenbogen', `Seite ${2 + pageOffset} von ${totalPagesCount}`)}
         </div>
       `
           : ''
       }
 
-      <!-- SPRECHEN TEIL 3 & OFFIZIELLE BEWERTUNG -->
+      <!-- SPRECHEN AUFGABE 3 (STRIKT OHNE ANTWORTEN & OHNE BEWERTUNGSSCHEMA) -->
       <div class="osd-page page-break-before">
-        ${renderMasthead(`${(teil3?.title || 'TEIL 3: BITTEN & PLANEN').toUpperCase()} &middot; ${examSet.serialNumber}`)}
+        ${renderMasthead(`${this.escapeHtml(teil3?.title || 'AUFGABE 3 | MITEINANDER SPRECHEN').toUpperCase()} &middot; ${this.escapeHtml(examSet.serialNumber)}`)}
 
         ${
           teil3
             ? `
-          <div class="osd-card">
-            <div class="osd-card-header">${teil3.title.toUpperCase()} (ca. ${teil3.durationMinutes} Min. &middot; max. 35 Punkte)</div>
-            <div class="osd-card-body">
-              <div class="osd-inset-box">
-                <div style="font-weight: bold; color: #475569; font-size: 8.8pt; margin-bottom: 3px;">Partner-Interaktion: R&uuml;ckmeldung geben &amp; Anschlussfrage stellen</div>
-                <div style="color: #64748b; font-size: 8.5pt; margin-bottom: 6px;">Auftrag: ${teil3.instruction}</div>
-                <div style="color: #0f172a;">${teil3.promptContent}</div>
-              </div>
+          ${renderDottedBanner(teil3.title, 'insgesamt 25 Punkte')}
 
-              <div class="osd-section-label">IHRE AUFGABE &amp; IMPULSPUNKTE:</div>
-              <table class="osd-point-table">
-                ${teil3.bulletPoints
-                  .map(
-                    (bp, idx) => `
-                  <tr>
-                    <td style="width: 26px;"><span class="osd-num-badge">${idx + 1}</span></td>
-                    <td style="color: #0f172a; font-size: 9.2pt;">${bp}</td>
-                  </tr>
-                `
-                  )
-                  .join('')}
-              </table>
-            </div>
+          <p style="margin: 0 0 14px 0; font-size: 10pt; line-height: 1.48; color: #1e293b;">
+            ${this.formatSituationHtml(teil3.instruction)}
+          </p>
+
+          <div style="border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px; background: #ffffff; text-align: center; margin-bottom: 14px;">
+            <img src="${getExportImageSrc(teil3ImgUrl)}" alt="Aufgabe 3 Bild" style="max-width: 100%; max-height: 300px; width: auto; height: auto; display: block; margin: 0 auto; border-radius: 8px;" />
           </div>
+
+          ${
+            teil3.bulletPoints && teil3.bulletPoints.length > 0
+              ? `<ul style="margin: 0 0 14px 18px; padding: 0; font-size: 9.5pt; color: #1e293b; line-height: 1.45;">
+                  ${teil3.bulletPoints.map((bp) => `<li>${this.escapeHtml(bp)}</li>`).join('')}
+                </ul>`
+              : ''
+          }
         `
             : ''
         }
 
-        <div class="osd-section-label">NOTIZEN F&Uuml;R R&Uuml;CKMELDUNG &amp; ANSCHLUSSFRAGEN (TEIL 3):</div>
-        <table class="osd-notes-table">
-          ${renderNotesRows(9)}
-        </table>
-
-        <div class="osd-card">
-          <div class="osd-card-header">BEWERTUNG SPRECHEN &middot; NUR F&Uuml;R DIE PR&Uuml;FUNGSKOMMISSION (OFFICIAL USE ONLY):</div>
-          <div class="osd-card-body">
-            <table class="osd-rubric-table">
-              ${SPRECHEN_RUBRIC_ROWS.map(
-                (r) => `
-                <tr>
-                  <td style="width: 145px; font-weight: bold;">${r.part}:</td>
-                  <td>${r.criteria}</td>
-                  <td style="text-align: right; font-weight: bold; white-space: nowrap;">= ${r.total}</td>
-                </tr>
-              `
-              ).join('')}
-            </table>
-            <div class="osd-rubric-summary">
-              GESAMTERGEBNIS: [&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/ 100 Punkte] &nbsp;&nbsp;&nbsp;
-              STATUS: [&nbsp;&nbsp;] BESTANDEN (ab 60 P.) &nbsp;&nbsp; [&nbsp;&nbsp;] NICHT BESTANDEN
-            </div>
-            <div class="osd-rubric-sign">
-              Pr&uuml;fer/-in 1: ___________________________ &nbsp;&nbsp;&nbsp;
-              Pr&uuml;fer/-in 2: ___________________________ &nbsp;&nbsp;&nbsp;
-              Datum: ______________
-            </div>
-          </div>
-        </div>
-
-        ${renderFooter('Ende des Moduls Sprechen', `Seite ${3 + pageOffset} von ${totalPagesCount}`)}
+        ${renderFooter('Aufgabe 3 &middot; Aufgabenbogen (ohne L&ouml;sungen)', `Seite ${3 + pageOffset} von ${totalPagesCount}`)}
       </div>
     `;
   }
@@ -862,14 +1224,27 @@ export class ExamExportManager {
   /**
    * Generates formatted Word (.doc) file for download
    */
-  public static downloadDocx(
+  public static async downloadDocx(
     examSet: ExamSet,
     scope: ExportScope,
-    settings: AppExamSettings
-  ): DownloadResult {
-    const htmlContent = this.generateHtmlExport(examSet, scope, settings);
+    settings: AppExamSettings,
+    candidateDetails?: CandidateDetails,
+    overrideIncludeAnswers?: boolean
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady([examSet]);
+    await this.yieldToUi(16);
+    const includeSolutions =
+      scope === 'ANSWER_KEY' || (overrideIncludeAnswers ?? settings.includeAnswerKeyInExport);
+    const htmlContent = this.generateHtmlExport(
+      examSet,
+      scope,
+      settings,
+      candidateDetails,
+      overrideIncludeAnswers
+    );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett_Pruefungssatz' : scope;
-    const fileName = `${examSet.serialNumber}_${scopeLabel}_A1_German_Exams.doc`;
+    const suffix = scope !== 'ANSWER_KEY' && includeSolutions ? '_mit_Loesungen' : '';
+    const fileName = `${examSet.serialNumber}_${scopeLabel}${suffix}_A1_German_Exams.doc`;
 
     const blob = new Blob([htmlContent], {
       type: 'application/msword;charset=utf-8',
@@ -895,18 +1270,30 @@ export class ExamExportManager {
   /**
    * Downloads a direct binary vector PDF (.pdf) for an individual exam set using PdfGenerator
    */
-  public static downloadDirectPdf(
+  public static async downloadDirectPdf(
     examSet: ExamSet,
     scope: ExportScope,
     settings: AppExamSettings,
-    _overrideIncludeAnswers?: boolean
-  ): DownloadResult {
+    overrideIncludeAnswers?: boolean,
+    candidateDetails?: CandidateDetails
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady([examSet]);
+    await this.yieldToUi(16);
+    const includeSolutions =
+      scope === 'ANSWER_KEY' || (overrideIncludeAnswers ?? settings.includeAnswerKeyInExport);
     const blob =
       scope === 'ANSWER_KEY'
         ? PdfGenerator.generateSolutionPdfBlob(examSet, 'FULL_BOOKLET', settings)
-        : PdfGenerator.generateExamPdfBlob(examSet, scope, settings, false);
+        : PdfGenerator.generateExamPdfBlob(
+            examSet,
+            scope,
+            settings,
+            includeSolutions,
+            candidateDetails
+          );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett_Pruefungssatz' : scope;
-    const fileName = `${examSet.serialNumber}_${scopeLabel}_A1_German_Exams.pdf`;
+    const suffix = scope !== 'ANSWER_KEY' && includeSolutions ? '_mit_Loesungen' : '';
+    const fileName = `${examSet.serialNumber}_${scopeLabel}${suffix}_A1_German_Exams.pdf`;
 
     const blobUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -929,11 +1316,13 @@ export class ExamExportManager {
   /**
    * Downloads a direct binary PDF (.pdf) containing official solutions, explanations & grading rubric
    */
-  public static downloadSolutionPdf(
+  public static async downloadSolutionPdf(
     examSet: ExamSet,
     scope: ExportScope,
     settings: AppExamSettings
-  ): DownloadResult {
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady([examSet]);
+    await this.yieldToUi(16);
     const blob = PdfGenerator.generateSolutionPdfBlob(examSet, scope, settings);
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett' : scope;
     const fileName = `${examSet.serialNumber}_${scopeLabel}_Musterloesung_A1.pdf`;
@@ -959,20 +1348,25 @@ export class ExamExportManager {
   /**
    * Downloads a single consolidated Master Omnibus PDF (.pdf) containing selected exam sets
    */
-  public static downloadOmnibusPdf(
+  public static async downloadOmnibusPdf(
     examSets: ExamSet[],
     scope: ExportScope,
     settings: AppExamSettings,
-    overrideIncludeAnswers: boolean = false
-  ): DownloadResult {
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady(examSets);
+    await this.yieldToUi(24);
     const blob = PdfGenerator.generateOmnibusBatchPdfBlob(
       examSets,
       scope,
       settings,
-      overrideIncludeAnswers
+      overrideIncludeAnswers,
+      candidateDetails
     );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett' : scope;
-    const fileName = `A1_German_Exams_Alle_${examSets.length}_${scopeLabel}_Gesamtausgabe.pdf`;
+    const suffix = scope === 'ANSWER_KEY' || overrideIncludeAnswers ? '_mit_Loesungen' : '';
+    const fileName = `A1_German_Exams_Alle_${examSets.length}_${scopeLabel}${suffix}_Gesamtausgabe.pdf`;
 
     const blobUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -995,14 +1389,26 @@ export class ExamExportManager {
   /**
    * Triggers an A4 Print preview to Save As PDF or print
    */
-  public static printOrSaveA4Pdf(
+  public static async printOrSaveA4Pdf(
     examSet: ExamSet,
     scope: ExportScope,
-    settings: AppExamSettings
-  ): DownloadResult {
-    const htmlContent = this.generateHtmlExport(examSet, scope, settings);
+    settings: AppExamSettings,
+    candidateDetails?: CandidateDetails,
+    overrideIncludeAnswers?: boolean
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady([examSet]);
+    const includeSolutions =
+      scope === 'ANSWER_KEY' || (overrideIncludeAnswers ?? settings.includeAnswerKeyInExport);
+    const htmlContent = this.generateHtmlExport(
+      examSet,
+      scope,
+      settings,
+      candidateDetails,
+      overrideIncludeAnswers
+    );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett_Pruefungssatz' : scope;
-    const fileName = `${examSet.serialNumber}_${scopeLabel}_A1_German_Exams.pdf`;
+    const suffix = scope !== 'ANSWER_KEY' && includeSolutions ? '_mit_Loesungen' : '';
+    const fileName = `${examSet.serialNumber}_${scopeLabel}${suffix}_A1_German_Exams.pdf`;
 
     let printedViaFrame = false;
     try {
@@ -1066,20 +1472,34 @@ export class ExamExportManager {
       savedPathDescription: `A4 Druckdialog & PDF-Bereitstellung für ${fileName}`,
       mimeType: 'application/pdf',
       fileSizeFormatted: `${Math.round((blob.size / 1024) * 10) / 10} KB`,
+      isPrintAction: true,
     };
   }
 
   /**
    * Downloads standalone A4 HTML file for offline viewing and printing
    */
-  public static downloadHtml(
+  public static async downloadHtml(
     examSet: ExamSet,
     scope: ExportScope,
-    settings: AppExamSettings
-  ): DownloadResult {
-    const htmlContent = this.generateHtmlExport(examSet, scope, settings);
+    settings: AppExamSettings,
+    candidateDetails?: CandidateDetails,
+    overrideIncludeAnswers?: boolean
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady([examSet]);
+    await this.yieldToUi(16);
+    const includeSolutions =
+      scope === 'ANSWER_KEY' || (overrideIncludeAnswers ?? settings.includeAnswerKeyInExport);
+    const htmlContent = this.generateHtmlExport(
+      examSet,
+      scope,
+      settings,
+      candidateDetails,
+      overrideIncludeAnswers
+    );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett_Pruefungssatz' : scope;
-    const fileName = `${examSet.serialNumber}_${scopeLabel}_A1_German_Exams.html`;
+    const suffix = scope !== 'ANSWER_KEY' && includeSolutions ? '_mit_Loesungen' : '';
+    const fileName = `${examSet.serialNumber}_${scopeLabel}${suffix}_A1_German_Exams.html`;
 
     const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
     const blobUrl = URL.createObjectURL(blob);
@@ -1103,13 +1523,22 @@ export class ExamExportManager {
   /**
    * Downloads formatted Word (.doc) file for a batch of exam sets
    */
-  public static downloadModuleBatchDocx(
+  public static async downloadModuleBatchDocx(
     examSets: ExamSet[],
     scope: ExportScope,
     settings: AppExamSettings,
-    overrideIncludeAnswers: boolean = false
-  ): DownloadResult {
-    const htmlContent = this.generateBatchModuleHtml(examSets, scope, settings, overrideIncludeAnswers);
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady(examSets);
+    await this.yieldToUi(24);
+    const htmlContent = this.generateBatchModuleHtml(
+      examSets,
+      scope,
+      settings,
+      overrideIncludeAnswers,
+      candidateDetails
+    );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett' : scope;
     const suffix = scope === 'ANSWER_KEY' || overrideIncludeAnswers ? 'mit_Loesungen' : 'Aufgaben';
     const fileName = `A1_German_Exams_Alle_${examSets.length}_${scopeLabel}_${suffix}.doc`;
@@ -1138,13 +1567,22 @@ export class ExamExportManager {
   /**
    * Triggers an A4 Print preview to Save As PDF or prints a batch of exam sets
    */
-  public static printOrSaveModuleBatchPdf(
+  public static async printOrSaveModuleBatchPdf(
     examSets: ExamSet[],
     scope: ExportScope,
     settings: AppExamSettings,
-    overrideIncludeAnswers: boolean = false
-  ): DownloadResult {
-    const htmlContent = this.generateBatchModuleHtml(examSets, scope, settings, overrideIncludeAnswers);
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady(examSets);
+    await this.yieldToUi(24);
+    const htmlContent = this.generateBatchModuleHtml(
+      examSets,
+      scope,
+      settings,
+      overrideIncludeAnswers,
+      candidateDetails
+    );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett' : scope;
     const suffix = scope === 'ANSWER_KEY' || overrideIncludeAnswers ? 'mit_Loesungen' : 'Aufgaben';
     const fileName = `A1_German_Exams_Alle_${examSets.length}_${scopeLabel}_${suffix}.pdf`;
@@ -1211,19 +1649,29 @@ export class ExamExportManager {
       savedPathDescription: `A4 Druckdialog & PDF-Bereitstellung für ${fileName}`,
       mimeType: 'application/pdf',
       fileSizeFormatted: `${Math.round((blob.size / 1024) * 10) / 10} KB`,
+      isPrintAction: true,
     };
   }
 
   /**
    * Downloads standalone A4 HTML file for a batch of exam sets
    */
-  public static downloadModuleBatchHtml(
+  public static async downloadModuleBatchHtml(
     examSets: ExamSet[],
     scope: ExportScope,
     settings: AppExamSettings,
-    overrideIncludeAnswers: boolean = false
-  ): DownloadResult {
-    const htmlContent = this.generateBatchModuleHtml(examSets, scope, settings, overrideIncludeAnswers);
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails
+  ): Promise<DownloadResult> {
+    await ensureExamImagesReady(examSets);
+    await this.yieldToUi(24);
+    const htmlContent = this.generateBatchModuleHtml(
+      examSets,
+      scope,
+      settings,
+      overrideIncludeAnswers,
+      candidateDetails
+    );
     const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett' : scope;
     const suffix = scope === 'ANSWER_KEY' || overrideIncludeAnswers ? 'mit_Loesungen' : 'Aufgaben';
     const fileName = `A1_German_Exams_Alle_${examSets.length}_${scopeLabel}_${suffix}.html`;
@@ -1254,8 +1702,19 @@ export class ExamExportManager {
     examSets: ExamSet[],
     scope: ExportScope,
     settings: AppExamSettings,
-    overrideIncludeAnswers: boolean = false
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails,
+    onProgress?: (status: string) => void
   ): Promise<DownloadResult> {
+    const lang = settings.appLanguage;
+    onProgress?.(
+      lang === 'en'
+        ? `Loading exam images for ${examSets.length} sets...`
+        : `Lade Prüfungsbilder für ${examSets.length} Sätze...`
+    );
+    await ensureExamImagesReady(examSets);
+    await this.yieldToUi(24);
+
     const zip = new JSZip();
     const scopeLabel =
       scope === 'FULL_BOOKLET'
@@ -1265,11 +1724,18 @@ export class ExamExportManager {
         : scope;
 
     // 1. Add Master Omnibus PDF containing all sets & model solutions
+    onProgress?.(
+      lang === 'en'
+        ? `Building Master Omnibus PDF (${examSets.length} sets)...`
+        : `Erstelle Gesamtausgabe-PDF (${examSets.length} Sätze)...`
+    );
+    await this.yieldToUi(10);
     const omnibusPdfBlob = PdfGenerator.generateOmnibusBatchPdfBlob(
       examSets,
       scope,
       settings,
-      overrideIncludeAnswers
+      overrideIncludeAnswers,
+      candidateDetails
     );
     const omnibusBuffer = await omnibusPdfBlob.arrayBuffer();
     zip.file(
@@ -1282,8 +1748,22 @@ export class ExamExportManager {
       const examsFolder = zip.folder(`01_Pruefungsaufgaben_PDF`);
       for (let idx = 0; idx < examSets.length; idx++) {
         const exam = examSets[idx];
+        onProgress?.(
+          lang === 'en'
+            ? `Generating Exam PDF ${idx + 1}/${examSets.length} (${exam.serialNumber})...`
+            : `Erstelle Prüfungs-PDF ${idx + 1}/${examSets.length} (${exam.serialNumber})...`
+        );
+        if (idx % 2 === 0) {
+          await this.yieldToUi(0);
+        }
         const numStr = idx + 1 < 10 ? `0${idx + 1}` : `${idx + 1}`;
-        const examPdfBlob = PdfGenerator.generateExamPdfBlob(exam, scope, settings, false);
+        const examPdfBlob = PdfGenerator.generateExamPdfBlob(
+          exam,
+          scope,
+          settings,
+          false,
+          candidateDetails
+        );
         const buffer = await examPdfBlob.arrayBuffer();
         examsFolder?.file(
           `Satz_${numStr}_${exam.serialNumber}_${scopeLabel}.pdf`,
@@ -1301,6 +1781,14 @@ export class ExamExportManager {
       );
       for (let idx = 0; idx < examSets.length; idx++) {
         const exam = examSets[idx];
+        onProgress?.(
+          lang === 'en'
+            ? `Generating Answer Key PDF ${idx + 1}/${examSets.length} (${exam.serialNumber})...`
+            : `Erstelle Lösungs-PDF ${idx + 1}/${examSets.length} (${exam.serialNumber})...`
+        );
+        if (idx % 2 === 0) {
+          await this.yieldToUi(0);
+        }
         const numStr = idx + 1 < 10 ? `0${idx + 1}` : `${idx + 1}`;
         const solutionPdfBlob = PdfGenerator.generateSolutionPdfBlob(
           exam,
@@ -1315,6 +1803,12 @@ export class ExamExportManager {
       }
     }
 
+    onProgress?.(
+      lang === 'en'
+        ? `Compressing PDF archive...`
+        : `Komprimiere PDF-ZIP-Archiv...`
+    );
+    await this.yieldToUi(10);
     const blob = await zip.generateAsync({ type: 'blob' });
     const fileName = `A1_German_Exams_Alle_${examSets.length}_${scopeLabel}_PDF_Paket.zip`;
     const blobUrl = URL.createObjectURL(blob);
@@ -1344,22 +1838,21 @@ export class ExamExportManager {
     examSets: ExamSet[],
     scope: ExportScope,
     settings: AppExamSettings,
-    overrideIncludeAnswers: boolean = false
+    overrideIncludeAnswers: boolean = settings.includeAnswerKeyInExport,
+    candidateDetails?: CandidateDetails
   ): string {
     const hasBatchAnswers = scope === 'ANSWER_KEY' || overrideIncludeAnswers;
     const scopeLabel =
       scope === 'OSD_SPRECHEN'
         ? 'ÖSD SPRECHEN EXAMS (A1)'
-        : scope === 'SPRECHEN'
-        ? 'SPRECHEN (Mündlicher Ausdruck)'
         : scope === 'ANSWER_KEY'
-        ? 'LÖSUNGEN & BEWERTUNGSBÖGEN (A1 SPRECHEN)'
-        : 'KOMPLETTES PRÜFUNGSHEFT (A1 SPRECHEN)';
+        ? 'LÖSUNGEN & BEWERTUNGSBÖGEN (ÖSD A1 SPRECHEN)'
+        : 'KOMPLETTES PRÜFUNGSHEFT (ÖSD A1 SPRECHEN)';
 
     const totalTasksLabel =
       scope === 'ANSWER_KEY'
         ? `${examSets.length} Sätze (Musterdialoge & Bewertung)`
-        : `${examSets.length * 3} Teile (Vorstellung, Information & Bitten)`;
+        : `${examSets.length * 3} Aufgaben (Sich vorstellen, Situationen beschreiben & Miteinander sprechen)`;
 
     const rangeLabel =
       examSets.length > 0
@@ -1379,7 +1872,7 @@ export class ExamExportManager {
 
           <div style="border: 2px solid #000; padding: 20px; background: #fafafa; margin-bottom: 25px;">
             <div style="font-size: 14pt; font-weight: 900; letter-spacing: 2px; text-transform: uppercase;">
-              A1 GERMAN EXAMS &mdash; GOETHE &amp; ÖSD ZERTIFIKAT A1
+              A1 GERMAN EXAMS &mdash; ÖSD ZERTIFIKAT A1
             </div>
             <div style="font-size: 11pt; font-weight: bold; color: #1E3A8A; margin-top: 5px;">
               GEMEINSAMER EUROPÄISCHER REFERENZRAHMEN FÜR SPRACHEN (CEFR A1)
@@ -1405,7 +1898,7 @@ export class ExamExportManager {
           <!-- Feature Badges Grid -->
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 30px auto; max-width: 600px; text-align: left; font-size: 10pt;">
             <div style="border: 1px solid #000; padding: 10px 14px; background: #fff;">
-              <strong>Umfang:</strong> Alle ${examSets.length} Prüfungssätze (${rangeLabel})
+              <strong>Umfang:</strong> Alle ${examSets.length} Prüfungssätze (${this.escapeHtml(rangeLabel)})
             </div>
             <div style="border: 1px solid #000; padding: 10px 14px; background: #fff;">
               <strong>Aufgabenanzahl:</strong> ${totalTasksLabel}
@@ -1418,7 +1911,7 @@ export class ExamExportManager {
               }
             </div>
             <div style="border: 1px solid #000; padding: 10px 14px; background: #fff;">
-              <strong>Drucknorm:</strong> DIN A4 Portrait (210 &times; 297 mm, 20mm/25mm Ränder)
+              <strong>Drucknorm:</strong> DIN A4 Portrait (210 &times; 297 mm, 12mm/14mm Ränder)
             </div>
           </div>
         </div>
@@ -1434,7 +1927,9 @@ export class ExamExportManager {
                 .map(
                   (e, idx) => `
                 <div>
-                  <strong>Satz ${idx + 1} (${e.serialNumber}):</strong> ${e.title.replace(/Prüfungssatz \d+: /, '')}
+                  <strong>Satz ${idx + 1} (${this.escapeHtml(e.serialNumber)}):</strong> ${this.escapeHtml(
+                    e.title.replace(/^(Prüfungssatz|ÖSD A1 Satz) \d+:\s*/i, '')
+                  )}
                 </div>
               `
                 )
@@ -1443,7 +1938,7 @@ export class ExamExportManager {
           </div>
 
           <div style="margin-top: 25px; border-top: 1px solid #ccc; padding-top: 8px; font-size: 8pt; color: #555; display: flex; justify-content: space-between;">
-            <span>A1 German Exams &bull; Goethe-Institut &amp; ÖSD</span>
+            <span>A1 German Exams &bull; ÖSD Zertifikat A1</span>
             <span>Gesamtausgabe Modul ${scope} &bull; Zertifikat A1</span>
           </div>
         </div>
@@ -1457,7 +1952,14 @@ export class ExamExportManager {
     };
     const setsContent = examSets
       .map((exam, index) => {
-        return this.renderExamSetForBatch(exam, scope, effectiveSettings, index + 1, examSets.length);
+        return this.renderExamSetForBatch(
+          exam,
+          scope,
+          effectiveSettings,
+          index + 1,
+          examSets.length,
+          candidateDetails
+        );
       })
       .join('');
 
@@ -1480,9 +1982,9 @@ export class ExamExportManager {
   <style>
     @page WordSection1 {
       size: 595.3pt 841.9pt;
-      margin: 56.7pt 70.85pt 56.7pt 70.85pt;
-      mso-header-margin: 35.4pt;
-      mso-footer-margin: 35.4pt;
+      margin: 34pt 40pt 34pt 40pt;
+      mso-header-margin: 28pt;
+      mso-footer-margin: 28pt;
       mso-paper-source: 0;
     }
     div.WordSection1 {
@@ -1490,10 +1992,7 @@ export class ExamExportManager {
     }
     @page {
       size: A4 portrait;
-      margin-top: 20mm;
-      margin-bottom: 20mm;
-      margin-left: 25mm;
-      margin-right: 25mm;
+      margin: 12mm 14mm;
     }
     @media print {
       body {
@@ -1501,6 +2000,19 @@ export class ExamExportManager {
         padding: 0 !important;
         background: #ffffff !important;
         color: #000000 !important;
+      }
+      .osd-page {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-height: 270mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      .exam-page-section {
+        max-width: 100% !important;
+        margin: 0 !important;
       }
       .page-break-before {
         page-break-before: always !important;
@@ -2113,21 +2625,30 @@ export class ExamExportManager {
     scope: ExportScope,
     settings: AppExamSettings,
     setIndex: number,
-    totalSets: number
+    totalSets: number,
+    candidateDetails?: CandidateDetails
   ): string {
     const isAnswerKeyOnly = scope === 'ANSWER_KEY';
     const totalSetPages = (isAnswerKeyOnly ? 0 : 1) + 3;
 
     let content = '';
     if (!isAnswerKeyOnly) {
-      content += this.buildOsdTitelblattPageHtml(examSet, scope, setIndex, true, totalSetPages);
+      content += this.buildOsdTitelblattPageHtml(
+        examSet,
+        scope,
+        setIndex,
+        true,
+        totalSetPages,
+        candidateDetails
+      );
       content += this.buildOsdSprechenPagesHtml(
         examSet,
         setIndex,
         true,
         false,
         1,
-        totalSetPages
+        totalSetPages,
+        candidateDetails
       );
     }
 
@@ -2137,44 +2658,26 @@ export class ExamExportManager {
         <div class="exam-page-section page-break-before">
           <div class="page-top-meta">
             <span class="meta-left">LÖSUNGSSCHLÜSSEL &amp; BEWERTUNG &bull; SATZ ${setIndex} / ${totalSets}</span>
-            <span class="meta-right">${examSet.serialNumber} &bull; A1 SPRECHEN</span>
+            <span class="meta-right">${this.escapeHtml(examSet.serialNumber)} &bull; A1 SPRECHEN</span>
           </div>
           <h2 class="part-header" style="color: #1E3A8A; font-size: 15pt; border-bottom: 2px solid #1E3A8A; padding-bottom: 4px;">
-            Amtliche Musterlösungen &amp; Bewertungsschema &bull; Satz ${setIndex}: ${examSet.title}
+            Amtliche Musterlösungen &amp; Bewertungsschema &bull; Satz ${setIndex}: ${this.escapeHtml(examSet.title)}
           </h2>
 
           <h3 class="part-header" style="margin-top: 20px; font-size: 11pt; color: #0f172a;">Modul Sprechen &mdash; Musterdialoge, Redemittel &amp; Bewertungsschema</h3>
-          ${examSet.sprechenTeile
-            .map(
-              (teil) => `
-            <div class="osd-card">
-              <div class="osd-card-header">${teil.title}</div>
-              <div class="osd-card-body">
-                <div class="osd-inset-box" style="background: #f0fdf4; border-color: #16a34a; margin-bottom: 0;">
-                  <strong style="color: #14532d;">Musterbeispiel &amp; Redemittel:</strong><br/>
-                  <span style="color: #14532d;">${teil.sampleDialogueOrSpeech.replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>')}</span>
-                  ${
-                    teil.sampleDialogueOrSpeechEn
-                      ? `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #86efac; color: #334155;">
-                          <strong style="font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.03em; color: #475569;">English Translation:</strong><br/>
-                          <span style="font-style: italic;">${teil.sampleDialogueOrSpeechEn.replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>')}</span>
-                        </div>`
-                      : ''
-                  }
-                </div>
-              </div>
-            </div>
-          `
-            )
-            .join('')}
+          ${this.renderSprechenSolutionCardsHtml(examSet, 'osd-card osd-q-item')}
           <div class="osd-card osd-q-item">
-            <div class="osd-card-header">BEWERTUNG SPRECHEN &middot; NUR F&Uuml;R DIE PR&Uuml;FUNGSKOMMISSION (OFFICIAL USE ONLY):</div>
+            <table class="osd-dotted-banner" style="margin-bottom: 0;">
+              <tr>
+                <td style="text-align: left;">BEWERTUNG SPRECHEN &middot; NUR F&Uuml;R DIE PR&Uuml;FUNGSKOMMISSION (75 PUNKTE)</td>
+              </tr>
+            </table>
             <div class="osd-card-body">
               <table class="osd-rubric-table">
                 ${SPRECHEN_RUBRIC_ROWS.map(
                   (r) => `
                   <tr>
-                    <td style="width: 145px; font-weight: bold;">${r.part}:</td>
+                    <td style="width: 215px; font-weight: bold;">${r.part}:</td>
                     <td>${r.criteria}</td>
                     <td style="text-align: right; font-weight: bold; white-space: nowrap;">= ${r.total}</td>
                   </tr>
@@ -2182,14 +2685,15 @@ export class ExamExportManager {
                 ).join('')}
               </table>
               <div class="osd-rubric-summary">
-                GESAMTERGEBNIS: [&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/ 100 Punkte] &nbsp;&nbsp;&nbsp;
-                STATUS: [&nbsp;&nbsp;] BESTANDEN (ab 60 P.) &nbsp;&nbsp; [&nbsp;&nbsp;] NICHT BESTANDEN
+                GESAMTERGEBNIS: [&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/ 75 Punkte] &nbsp;&nbsp;&nbsp;
+                STATUS: [&nbsp;&nbsp;] BESTANDEN (ab 45 P.) &nbsp;&nbsp; [&nbsp;&nbsp;] NICHT BESTANDEN
               </div>
             </div>
           </div>
+          ${this.renderSprechenTipsHtml('osd-card osd-q-item')}
 
           <div class="page-footer-meta">
-            <span class="footer-left">A1 German Exams &bull; Goethe-Institut &bull; ÖSD</span>
+            <span class="footer-left">A1 German Exams &bull; ÖSD Zertifikat A1</span>
             <span class="footer-right">Satz ${setIndex} &bull; Lösungen &amp; Bewertung &bull; <em>${SPRECHEN_TIMING.versionCode}</em></span>
           </div>
         </div>
@@ -2200,60 +2704,54 @@ export class ExamExportManager {
   }
 
   /**
-   * Generates authentic A1 German Exams (Goethe / ÖSD Zertifikat A1) layout
+   * Generates authentic A1 German Exams (ÖSD Zertifikat A1) layout
    */
   public static generateHtmlExport(
     examSet: ExamSet,
     scope: ExportScope,
-    _settings: AppExamSettings
+    settings: AppExamSettings,
+    candidateDetails?: CandidateDetails,
+    overrideIncludeAnswers?: boolean
   ): string {
     const isAnswerKeyOnly = scope === 'ANSWER_KEY';
+    const includeSolutionsAppendix =
+      !isAnswerKeyOnly && (overrideIncludeAnswers ?? settings.includeAnswerKeyInExport);
     const examPagesCount = (isAnswerKeyOnly ? 0 : 1) + 3;
 
     const renderSprechen = (pageOffset: number) =>
-      this.buildOsdSprechenPagesHtml(examSet, 1, true, false, pageOffset, examPagesCount);
+      this.buildOsdSprechenPagesHtml(
+        examSet,
+        1,
+        true,
+        false,
+        pageOffset,
+        examPagesCount,
+        candidateDetails
+      );
 
-    // Official Solutions Sheet (Lösungsschlüssel) — exclusively rendered for ANSWER_KEY
-    const renderAnswerKey = () => `
-      <div class="exam-page-section">
+    // Official Solutions Sheet (Lösungsschlüssel) — rendered standalone for ANSWER_KEY or appended after a page break
+    const renderAnswerKey = (withPageBreak: boolean = false) => `
+      <div class="exam-page-section${withPageBreak ? ' page-break-before' : ''}">
         <div class="page-top-meta">
           <span class="meta-left">PRÜFUNGSSATZ (A1)</span>
           <span class="meta-right">OFFIZIELLER LÖSUNGSSCHLÜSSEL</span>
         </div>
-        <h2 class="part-header" style="color: #000; font-size: 16pt;">Lösungsschlüssel &bull; ${examSet.serialNumber}</h2>
+        <h2 class="part-header" style="color: #000; font-size: 16pt;">Lösungsschlüssel &bull; ${this.escapeHtml(examSet.serialNumber)}</h2>
 
         <h3 class="part-header" style="margin-top: 20px; font-size: 12pt; color: #0f172a;">Modul Sprechen &mdash; Musterdialoge, Redemittel &amp; Bewertungsschema</h3>
-        ${examSet.sprechenTeile
-          .map(
-            (teil) => `
-          <div class="osd-card">
-            <div class="osd-card-header">${teil.title}</div>
-            <div class="osd-card-body">
-              <div class="osd-inset-box" style="background: #f0fdf4; border-color: #16a34a; margin-bottom: 0;">
-                <strong style="color: #14532d;">Musterbeispiel &amp; Redemittel:</strong><br/>
-                <span style="color: #14532d;">${teil.sampleDialogueOrSpeech.replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>')}</span>
-                ${
-                  teil.sampleDialogueOrSpeechEn
-                    ? `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #86efac; color: #334155;">
-                        <strong style="font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.03em; color: #475569;">English Translation:</strong><br/>
-                        <span style="font-style: italic;">${teil.sampleDialogueOrSpeechEn.replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>')}</span>
-                      </div>`
-                    : ''
-                }
-              </div>
-            </div>
-          </div>
-        `
-          )
-          .join('')}
+        ${this.renderSprechenSolutionCardsHtml(examSet, 'osd-card')}
         <div class="osd-card">
-          <div class="osd-card-header">BEWERTUNG SPRECHEN &middot; NUR F&Uuml;R DIE PR&Uuml;FUNGSKOMMISSION (OFFICIAL USE ONLY):</div>
+          <table class="osd-dotted-banner" style="margin-bottom: 0;">
+            <tr>
+              <td style="text-align: left;">BEWERTUNG SPRECHEN &middot; NUR F&Uuml;R DIE PR&Uuml;FUNGSKOMMISSION (75 PUNKTE)</td>
+            </tr>
+          </table>
           <div class="osd-card-body">
             <table class="osd-rubric-table">
               ${SPRECHEN_RUBRIC_ROWS.map(
                 (r) => `
                 <tr>
-                  <td style="width: 145px; font-weight: bold;">${r.part}:</td>
+                  <td style="width: 215px; font-weight: bold;">${r.part}:</td>
                   <td>${r.criteria}</td>
                   <td style="text-align: right; font-weight: bold; white-space: nowrap;">= ${r.total}</td>
                 </tr>
@@ -2261,26 +2759,37 @@ export class ExamExportManager {
               ).join('')}
             </table>
             <div class="osd-rubric-summary">
-              GESAMTERGEBNIS: [&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/ 100 Punkte] &nbsp;&nbsp;&nbsp;
-              STATUS: [&nbsp;&nbsp;] BESTANDEN (ab 60 P.) &nbsp;&nbsp; [&nbsp;&nbsp;] NICHT BESTANDEN
+              GESAMTERGEBNIS: [&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/ 75 Punkte] &nbsp;&nbsp;&nbsp;
+              STATUS: [&nbsp;&nbsp;] BESTANDEN (ab 45 P.) &nbsp;&nbsp; [&nbsp;&nbsp;] NICHT BESTANDEN
             </div>
           </div>
         </div>
+        ${this.renderSprechenTipsHtml('osd-card')}
 
         <div class="page-footer-meta">
-          <span class="footer-left">A1 German Exams &bull; Goethe-Institut &bull; ÖSD</span>
+          <span class="footer-left">A1 German Exams &bull; ÖSD Zertifikat A1</span>
           <span class="footer-right">Lösungen &bull; <em>${SPRECHEN_TIMING.versionCode}</em></span>
         </div>
       </div>
     `;
 
-    // Combine sections according to requested scope (student papers NEVER include answers)
+    // Combine sections according to requested scope (exam task sheets stay answer-free; solutions appear in a separate appendix page when enabled)
     let documentContent = '';
     if (isAnswerKeyOnly) {
-      documentContent += renderAnswerKey();
+      documentContent += renderAnswerKey(false);
     } else {
-      documentContent += this.buildOsdTitelblattPageHtml(examSet, scope, 1, false, examPagesCount);
+      documentContent += this.buildOsdTitelblattPageHtml(
+        examSet,
+        scope,
+        1,
+        false,
+        examPagesCount,
+        candidateDetails
+      );
       documentContent += renderSprechen(1);
+      if (includeSolutionsAppendix) {
+        documentContent += renderAnswerKey(true);
+      }
     }
 
     return `<!DOCTYPE html>
@@ -2301,22 +2810,19 @@ export class ExamExportManager {
     /* Word Section Setup */
     @page WordSection1 {
       size: 595.3pt 841.9pt; /* A4 Portrait */
-      margin: 56.7pt 70.85pt 56.7pt 70.85pt; /* Top 20mm, Left 25mm, Bottom 20mm, Right 25mm */
-      mso-header-margin: 35.4pt;
-      mso-footer-margin: 35.4pt;
+      margin: 34pt 40pt 34pt 40pt; /* Top/Bottom 12mm, Left/Right 14mm */
+      mso-header-margin: 28pt;
+      mso-footer-margin: 28pt;
       mso-paper-source: 0;
     }
     div.WordSection1 {
       page: WordSection1;
     }
 
-    /* Global Visual Standards strictly adhering to specifications */
+    /* Global Visual Standards strictly adhering to A4 Portrait specifications */
     @page {
       size: A4 portrait;
-      margin-top: 20mm;
-      margin-bottom: 20mm;
-      margin-left: 25mm;
-      margin-right: 25mm;
+      margin: 12mm 14mm;
     }
     @media print {
       body {
@@ -2324,6 +2830,19 @@ export class ExamExportManager {
         padding: 0 !important;
         background: #ffffff !important;
         color: #000000 !important;
+      }
+      .osd-page {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-height: 270mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      .exam-page-section {
+        max-width: 100% !important;
+        margin: 0 !important;
       }
       .page-break-before {
         page-break-before: always !important;

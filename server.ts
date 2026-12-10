@@ -4,7 +4,7 @@ import fs from 'fs';
 import { createHash } from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import {
   assignVoiceForSpeaker,
   detectAcousticProfile,
@@ -37,6 +37,21 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const SAMPLE_RATE = 24000;
+
+function getStandardGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -2109,6 +2124,206 @@ Formatiere klar und übersichtlich mit Abschnitten.
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Format replication failed';
       console.error('Gemini replicate-format error:', err);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini/generate-exam-set', async (req, res) => {
+    const ai = getStandardGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const {
+      themePrompt = 'Alltag, Reisen & Einkaufen',
+      visualMode = 'SMART_PHOTOS',
+      setNumberHint = 4,
+      photoCatalog = [],
+    } = (req.body || {}) as {
+      themePrompt?: string;
+      visualMode?: 'SMART_PHOTOS' | 'AI_ILLUSTRATED';
+      setNumberHint?: number;
+      photoCatalog?: Array<{ id: string; titleDe: string; descriptionForPrompt: string }>;
+    };
+
+    const catalogText =
+      Array.isArray(photoCatalog) && photoCatalog.length > 0
+        ? photoCatalog
+            .map((p) => `- id: "${p.id}" | "${p.titleDe}" | Visual details: ${p.descriptionForPrompt}`)
+            .join('\n')
+        : '';
+
+    const visualInstructions =
+      visualMode === 'AI_ILLUSTRATED'
+        ? `
+VISUAL SCENE MODE: AI_ILLUSTRATED (Bespoke 4:3 Vector Illustrations)
+- For each of the 3 Aufgabe 2 pictures AND for Aufgabe 3 roleplay picture, generate clean, rich, flat-editorial 4:3 SVG illustration markup in \`svgMarkup\` (\`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">...</svg>\`).
+- Draw detailed interiors/exteriors (walls, counters, tables, shelves, trees, buildings, furniture, props) using warm harmonious colors, subtle shadows/gradients, and 2–4 clearly distinguishable human figures (different heights, hair colors, clothing colors matching your 4-question descriptions!).
+- Strictly NO <script>, NO event handlers, NO text labels/answers inside the SVG photos (zero spoilers). Keep SVG crisp, valid XML, < 6000 chars each.
+- Your 4-question answers (\`answerDe\` / \`answerEn\`) MUST accurately describe the exact objects, people count, clothes, hair, and actions drawn in each picture!
+- For \`selectedPhotoId\`, pick the closest fallback id from the catalog just in case.`
+        : `
+VISUAL SCENE MODE: SMART_PHOTOS (Curated 4:3 Photorealistic Scenes)
+- Choose 3 DISTINCT \`selectedPhotoId\` values from the catalog below that best fit the requested theme "${themePrompt}" (vary selection cleanly, e.g. pick complementary everyday scenes).
+- IMPORTANT: Write \`answerDe\` and \`answerEn\` so every single detail (what objects are visible, how many people, clothing, hair, location, what they are doing) ACCURATELY matches the "Visual details" of the chosen photo ID!
+- Set \`svgMarkup\` to an empty string "".
+- For Aufgabe 3, pick \`aufgabe3SelectedPhotoId\` equal to Picture 1's \`selectedPhotoId\` (or the best everyday service scene among your 3 chosen scenes) and write a brand-new realistic 18–22 line A1 roleplay dialogue specifically set in that photo!
+
+AVAILABLE 4:3 PHOTO CATALOG:
+${catalogText}`;
+
+    const prompt = `
+Du bist ein leitender Prüfungsautor für das offizielle **ÖSD Zertifikat A1 — Modul Sprechen**.
+Erstelle einen brandneuen, vollständigen ÖSD A1 Prüfungssatz (Satz ${setNumberHint}), der EXAKT wie Satz 1 aufgebaut ist!
+
+GEWÜNSCHTES THEMA / SZENARIO DES NUTZERS:
+"${String(themePrompt).slice(0, 400)}"
+
+STRUKTURVORGABEN (EXAKT WIE SATZ 1):
+1. Metadaten:
+   - \`titleDe\`: z.B. "ÖSD A1 Satz ${setNumberHint}: ..." (kurz & prägnant, wie "ÖSD A1 Satz 1: Sich vorstellen, Situationen beschreiben & ...")
+   - \`themeSummaryDe\`: Kurze Zusammenfassung der 3 Aufgaben für die Karte.
+2. Aufgabe 1 | Über etwas sprechen (sich vorstellen):
+   - \`aufgabe1Topics\`: Genau 6 kurze deutsche A1-Themenblasen-Beschriftungen (1–3 Wörter, z.B. "Familie?", "Am Abend ...", "Mein Hobby ...", "Einkaufen?", "Sprachen?", "Wochenende?").
+   - \`aufgabe1UsefulPhrases\`: 5 kurze deutsche A1-Mustersätze passend zu den Blasen.
+   - \`aufgabe1UsefulPhrasesEn\`: 5 exakte englische Übersetzungen in der gleichen Reihenfolge wie \`aufgabe1UsefulPhrases\`.
+   - \`aufgabe1SampleDe\`: 5–6 ausformulierte Blöcke im exakten Format:
+     "• Thema?:\nAntwort in 2-3 einfachen A1-Sätzen.\n\n• Thema 2:\n..."
+   - \`aufgabe1SampleEn\`: Vollständige englische Übersetzung im gleichen Blockformat.
+3. Aufgabe 2 | Über etwas sprechen (Situationen beschreiben):
+   - \`aufgabe2Pictures\`: GENAU 3 Bildobjekte (Bild 1, Bild 2, Bild 3).
+   - Jedes Bild braucht \`answerDe\` im EXAKTEN Format:
+     "Bild 1 (Kurztitel):\n1. Was sehen Sie? ...\n2. Wie viele Personen sehen Sie? ...\n3. Wo sind diese Personen? ...\n4. Was machen diese Personen? ..."
+     (bei Bild 2 mit "Bild 2 (...):" und bei Bild 3 mit "Bild 3 (...):" beginnen!)
+   - Jedes Bild braucht \`answerEn\` im EXAKTEN Format:
+     "Picture 1 (Short Title):\n1. What do you see? ...\n2. How many people do you see? ...\n3. Where are these people? ...\n4. What are these people doing? ..."
+   - \`aufgabe2UsefulPhrases\`: 4 nützliche Redemittel auf Deutsch zur Bildbeschreibung.
+   - \`aufgabe2UsefulPhrasesEn\`: 4 exakte englische Übersetzungen in der gleichen Reihenfolge wie \`aufgabe2UsefulPhrases\`.
+4. Aufgabe 3 | Miteinander sprechen (in Alltagssituationen sprechen):
+   - Rollenspiel passend zur Alltagssituation von Aufgabe 3 (\`aufgabe3SelectedPhotoId\` + ggf. \`aufgabe3SvgMarkup\`).
+   - \`aufgabe3UsefulPhrases\`: 5 nützliche A1-Sätze für diese Alltagssituation.
+   - \`aufgabe3UsefulPhrasesEn\`: 5 exakte englische Übersetzungen in der gleichen Reihenfolge wie \`aufgabe3UsefulPhrases\`.
+   - \`aufgabe3DialogueDe\`: Authentischer 16–22 Zeilen Dialog, jede Zeile beginnt mit "Examiner: " oder "Student: " (inkl. erster Frage "Examiner: Welche Person möchten Sie sein?\nStudent: ...", Begrüßung, Hauptanliegen, Preis/Zeit/Termin, Namen buchstabieren, Telefonnummer, Verabschiedung).
+   - \`aufgabe3DialogueEn\`: Exakte englische Zeilenübersetzung ("Examiner: ...\nStudent: ...").
+
+${visualInstructions}
+`;
+
+    try {
+      const response = await withRateLimitRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                titleDe: { type: Type.STRING },
+                themeSummaryDe: { type: Type.STRING },
+                aufgabe1Topics: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                aufgabe1UsefulPhrases: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                aufgabe1UsefulPhrasesEn: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                aufgabe1SampleDe: { type: Type.STRING },
+                aufgabe1SampleEn: { type: Type.STRING },
+                aufgabe2UsefulPhrases: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                aufgabe2UsefulPhrasesEn: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                aufgabe2Pictures: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      number: { type: Type.INTEGER },
+                      selectedPhotoId: { type: Type.STRING },
+                      titleDe: { type: Type.STRING },
+                      titleEn: { type: Type.STRING },
+                      svgMarkup: { type: Type.STRING },
+                      answerDe: { type: Type.STRING },
+                      answerEn: { type: Type.STRING },
+                    },
+                    required: [
+                      'number',
+                      'selectedPhotoId',
+                      'titleDe',
+                      'titleEn',
+                      'answerDe',
+                      'answerEn',
+                    ],
+                  },
+                },
+                aufgabe3SelectedPhotoId: { type: Type.STRING },
+                aufgabe3TitleDe: { type: Type.STRING },
+                aufgabe3SvgMarkup: { type: Type.STRING },
+                aufgabe3UsefulPhrases: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                aufgabe3UsefulPhrasesEn: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                aufgabe3DialogueDe: { type: Type.STRING },
+                aufgabe3DialogueEn: { type: Type.STRING },
+              },
+              required: [
+                'titleDe',
+                'themeSummaryDe',
+                'aufgabe1Topics',
+                'aufgabe1UsefulPhrases',
+                'aufgabe1UsefulPhrasesEn',
+                'aufgabe1SampleDe',
+                'aufgabe1SampleEn',
+                'aufgabe2UsefulPhrases',
+                'aufgabe2UsefulPhrasesEn',
+                'aufgabe2Pictures',
+                'aufgabe3SelectedPhotoId',
+                'aufgabe3TitleDe',
+                'aufgabe3UsefulPhrases',
+                'aufgabe3UsefulPhrasesEn',
+                'aufgabe3DialogueDe',
+                'aufgabe3DialogueEn',
+              ],
+            },
+          },
+        })
+      );
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'Gemini returned an empty response while generating the exam.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText);
+      res.json({ examData: parsed });
+    } catch (err: unknown) {
+      const rateInfo = parseRateLimitError(err);
+      if (rateInfo.isRateLimit) {
+        res.status(429).json({
+          error: `Gemini rate limit reached. Please retry in ${rateInfo.retryAfterSec}s.`,
+        });
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Exam generation failed';
+      console.error('Gemini generate-exam-set error:', err);
       res.status(502).json({ error: message });
     }
   });

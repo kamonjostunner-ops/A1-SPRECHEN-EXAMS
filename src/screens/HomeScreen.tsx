@@ -1,21 +1,25 @@
 import React, { useState, useMemo } from 'react';
 import {
+  AlertCircle,
   Archive,
   ArrowRight,
   BookOpen,
   CheckCircle2,
   Download,
   Eye,
+  FileDown,
   FileEdit,
   FileText,
   LayoutGrid,
   List,
+  Loader2,
   MessageSquare,
   Play,
   Printer,
   Search,
   ShieldCheck,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { BatchModuleDownloadDialog } from '../components/BatchModuleDownloadDialog';
 import { DownloadExamDialog } from '../components/DownloadExamDialog';
@@ -26,7 +30,6 @@ import { EXAM_MODULES, ExamModuleType, ExamSet, ExportScope } from '../types/exa
 
 export const HomeScreen: React.FC = () => {
   const {
-    examSets,
     osdExamSets,
     selectedModule,
     selectModule,
@@ -39,21 +42,77 @@ export const HomeScreen: React.FC = () => {
     settings,
     downloadDirectPdf,
     downloadDocx,
-    downloadBatchPdf,
+    downloadOmnibusPdf,
     downloadBatchDocx,
     downloadBatchZip,
+    downloadResult,
+    dismissDownloadResult,
   } = useExam();
   const lang = settings.appLanguage;
   const [searchQuery, setSearchQuery] = useState('');
   const [downloadModalExam, setDownloadModalExam] = useState<ExamSet | null>(null);
   const [batchModalModule, setBatchModalModule] = useState<ExamModuleType | 'FULL_BOOKLET' | null>(null);
-  const [dialogInitialScope, setDialogInitialScope] = useState<ExportScope>('SPRECHEN');
+  const [dialogInitialScope, setDialogInitialScope] = useState<ExportScope>('OSD_SPRECHEN');
   const [dialogInitialTab, setDialogInitialTab] = useState<'OPTIONS' | 'PREVIEW'>('OPTIONS');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [batchBusy, setBatchBusy] = useState<null | 'DOCX' | 'OMNIBUS' | 'ZIP'>(null);
+  const [batchProgressText, setBatchProgressText] = useState<string>('');
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [cardBusyKey, setCardBusyKey] = useState<string | null>(null);
 
-  const activeSets = useMemo(() => {
-    return selectedModule === 'OSD_SPRECHEN' ? osdExamSets : examSets;
-  }, [selectedModule, osdExamSets, examSets]);
+  const activeSets = osdExamSets;
+
+  const handleHomeBatch = async (kind: 'DOCX' | 'OMNIBUS' | 'ZIP') => {
+    if (activeSets.length === 0 || batchBusy !== null) return;
+    setBatchError(null);
+    setBatchProgressText('');
+    setBatchBusy(kind);
+    try {
+      if (kind === 'DOCX') {
+        await downloadBatchDocx(selectedModule, activeSets, true);
+      } else if (kind === 'OMNIBUS') {
+        await downloadOmnibusPdf(selectedModule, activeSets, true);
+      } else {
+        await downloadBatchZip(selectedModule, activeSets, true, (status) => {
+          setBatchProgressText(status);
+        });
+      }
+    } catch (err) {
+      console.error('Home batch export failed', err);
+      setBatchError(
+        lang === 'en'
+          ? 'Batch export failed while building the files. Please try again.'
+          : 'Stapel-Export fehlgeschlagen. Bitte erneut versuchen.'
+      );
+    } finally {
+      setBatchBusy(null);
+      setBatchProgressText('');
+    }
+  };
+
+  const handleQuickCardExport = async (exam: ExamSet, kind: 'PDF' | 'DOCX') => {
+    const busyKey = `${exam.serialNumber}_${kind}`;
+    if (cardBusyKey !== null) return;
+    setBatchError(null);
+    setCardBusyKey(busyKey);
+    try {
+      if (kind === 'PDF') {
+        await downloadDirectPdf(exam, selectedModule);
+      } else {
+        await downloadDocx(exam, selectedModule);
+      }
+      handleOpenDownload(exam, selectedModule, 'OPTIONS');
+    } catch (err) {
+      console.error('Quick export failed', err);
+      setBatchError(
+        lang === 'en'
+          ? `Failed to export ${exam.serialNumber}. Please try again.`
+          : `Export von ${exam.serialNumber} fehlgeschlagen. Bitte erneut versuchen.`
+      );
+    } finally {
+      setCardBusyKey(null);
+    }
+  };
 
   const filteredSets = useMemo(() => {
     if (!searchQuery.trim()) return activeSets;
@@ -89,12 +148,7 @@ export const HomeScreen: React.FC = () => {
   };
 
   const activeCount = activeSets.length;
-  const activeModLabel =
-    selectedModule === 'OSD_SPRECHEN'
-      ? 'ÖSD SPRECHEN EXAMS'
-      : lang === 'en'
-      ? EXAM_MODULES[selectedModule].displayName
-      : EXAM_MODULES[selectedModule].germanName;
+  const activeModLabel = 'ÖSD SPRECHEN EXAMS';
 
   return (
     <div className="min-h-screen bg-slate-50 pb-28 dark:bg-slate-950 dark:text-slate-100">
@@ -106,10 +160,10 @@ export const HomeScreen: React.FC = () => {
             <div className="mb-2.5 flex flex-wrap items-center gap-2">
               <span className="flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-300 ring-1 ring-amber-500/40">
                 <Sparkles className="h-3.5 w-3.5" />
-                Goethe-Institut &bull; ÖSD Zertifikat A1
+                ÖSD Zertifikat A1
               </span>
               <span className="rounded-full bg-blue-500/20 px-3 py-1 text-xs font-semibold text-blue-200">
-                {examSets.length} Goethe Sprechen + {osdExamSets.length} ÖSD Sprechen
+                {osdExamSets.length} ÖSD Sprechen {osdExamSets.length === 1 ? 'Set' : 'Sets'}
               </span>
               <span className="rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-300">
                 A4 PDF &amp; DOCX Export
@@ -132,6 +186,15 @@ export const HomeScreen: React.FC = () => {
                   {lang === 'en'
                     ? `Batch Download: All ${activeCount} ${activeModLabel}`
                     : `Stapel-Download: Alle ${activeCount} ${activeModLabel}`}
+                </span>
+              </button>
+              <button
+                onClick={() => navigateTo('FORMAT_REPLICATION')}
+                className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-3.5 py-2 text-xs font-bold text-emerald-200 shadow-md transition hover:bg-emerald-500/30"
+              >
+                <Sparkles className="h-4 w-4 text-emerald-300" />
+                <span>
+                  {lang === 'en' ? 'AI Exam Generator' : 'KI-Prüfungsgenerator'}
                 </span>
               </button>
               <button
@@ -175,21 +238,21 @@ export const HomeScreen: React.FC = () => {
           <div className="pointer-events-none absolute -right-12 -top-12 h-64 w-64 rounded-full bg-blue-500/10 blur-3xl" />
         </section>
 
-        {/* Module Selection Pills (GOETHE SPRECHEN EXAMS on the left, ÖSD SPRECHEN EXAMS on the right) */}
+        {/* Module Selection Card (ÖSD SPRECHEN EXAMS) */}
         <section className="mt-6">
           <div className="mb-2.5 flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {AppStrings.selectModulePrompt(lang)}
             </h3>
             <span className="text-[11px] text-slate-500">
-              {lang === 'en' ? 'Official Goethe & ÖSD A1 timings' : 'Offizielle A1-Prüfungszeiten'}
+              {lang === 'en' ? 'Official ÖSD A1 timing' : 'Offizielle ÖSD A1-Prüfungszeit'}
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5">
             {(Object.keys(EXAM_MODULES) as ExamModuleType[]).map((modKey) => {
               const info = EXAM_MODULES[modKey];
               const isSelected = selectedModule === modKey;
-              const setCount = modKey === 'OSD_SPRECHEN' ? osdExamSets.length : examSets.length;
+              const setCount = osdExamSets.length;
               return (
                 <button
                   key={modKey}
@@ -208,7 +271,7 @@ export const HomeScreen: React.FC = () => {
                       isSelected ? 'text-amber-300 font-semibold' : 'text-slate-500'
                     }`}
                   >
-                    {setCount} {lang === 'en' ? 'Sets' : 'Sätze'} &bull; {info.defaultDurationMinutes} Min. &bull; {info.maxPoints} P.
+                    {setCount} {setCount === 1 ? (lang === 'en' ? 'Set' : 'Satz') : (lang === 'en' ? 'Sets' : 'Sätze')} &bull; {info.defaultDurationMinutes} Min. &bull; {info.maxPoints} P.
                   </span>
                 </button>
               );
@@ -251,33 +314,52 @@ export const HomeScreen: React.FC = () => {
               )}
 
               <button
-                onClick={() => downloadBatchDocx(selectedModule, activeSets)}
-                className="flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-800 transition"
+                type="button"
+                disabled={activeSets.length === 0 || batchBusy !== null}
+                onClick={() => handleHomeBatch('DOCX')}
+                className="flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-800 disabled:opacity-50 transition"
                 title={`Alle ${activeCount} Prüfungen in einem Word-Dokument (.doc)`}
               >
-                <FileText className="h-3.5 w-3.5" />
+                {batchBusy === 'DOCX' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5" />
+                )}
                 <span>DOCX (Alle {activeCount})</span>
               </button>
 
               <button
-                onClick={() => downloadBatchPdf(selectedModule, activeSets)}
-                className="flex items-center gap-1.5 rounded-xl bg-red-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-red-800 transition"
-                title="Druckfertiges A4 PDF mit Seitenumbrüchen"
+                type="button"
+                disabled={activeSets.length === 0 || batchBusy !== null}
+                onClick={() => handleHomeBatch('OMNIBUS')}
+                className="flex items-center gap-1.5 rounded-xl bg-red-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-red-800 disabled:opacity-50 transition"
+                title={`Gesamt-PDF mit allen ${activeCount} Prüfungssätzen & separaten Musterlösungen`}
               >
-                <Printer className="h-3.5 w-3.5" />
+                {batchBusy === 'OMNIBUS' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5" />
+                )}
                 <span>PDF (Alle {activeCount})</span>
               </button>
 
               <button
-                onClick={() => downloadBatchZip(selectedModule, activeSets)}
-                className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-black text-slate-950 shadow-xs hover:bg-amber-400 transition"
+                type="button"
+                disabled={activeSets.length === 0 || batchBusy !== null}
+                onClick={() => handleHomeBatch('ZIP')}
+                className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-black text-slate-950 shadow-xs hover:bg-amber-400 disabled:opacity-50 transition"
                 title={`ZIP-Archiv mit PDF-Dateien (Alle ${activeCount} Prüfungen & Musterlösungen)`}
               >
-                <Archive className="h-3.5 w-3.5" />
+                {batchBusy === 'ZIP' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Archive className="h-3.5 w-3.5" />
+                )}
                 <span>ZIP (Nur PDF)</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => setBatchModalModule(selectedModule)}
                 className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition"
                 title="Optionen, Teilauswahl und A4 Layout-Vorschau öffnen"
@@ -287,6 +369,67 @@ export const HomeScreen: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {batchBusy === 'ZIP' && batchProgressText && (
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50/90 px-3 py-2 text-xs font-semibold text-amber-950 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-amber-600" />
+              <span>{batchProgressText}</span>
+            </div>
+          )}
+
+          {batchError && (
+            <div
+              role="alert"
+              className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                <span>{batchError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBatchError(null)}
+                className="rounded p-1 hover:bg-red-100 dark:hover:bg-red-900/50"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {downloadResult && downloadResult.success && !downloadModalExam && !batchModalModule && (
+            <div
+              aria-live="polite"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50/90 px-3.5 py-2.5 text-xs dark:border-emerald-800 dark:bg-emerald-950/40"
+            >
+              <div className="flex items-center gap-2 text-emerald-950 dark:text-emerald-200">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span className="font-bold">{downloadResult.fileName}</span>
+                <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                  ({downloadResult.fileSizeFormatted})
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {!downloadResult.isPrintAction && downloadResult.blobUrl && (
+                  <a
+                    href={downloadResult.blobUrl}
+                    download={downloadResult.fileName}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-800"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{lang === 'en' ? 'Save File' : 'Datei speichern'}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={dismissDownloadResult}
+                  className="rounded p-1 text-slate-500 hover:bg-emerald-100 dark:text-slate-300 dark:hover:bg-emerald-900/40"
+                  aria-label={AppStrings.close(lang)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Quick Stats Bar */}
@@ -411,11 +554,11 @@ export const HomeScreen: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px]">
                     <span className="rounded bg-blue-50 px-2 py-0.5 font-medium text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                      {selectedModule === 'OSD_SPRECHEN' ? 'ÖSD Sprechen' : 'Goethe Sprechen'} (
+                      ÖSD Sprechen (
                       {EXAM_MODULES[selectedModule].defaultDurationMinutes}m)
                     </span>
                     <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
-                      100 P.
+                      {EXAM_MODULES[selectedModule].maxPoints} P.
                     </span>
                   </div>
                 </div>
@@ -434,8 +577,9 @@ export const HomeScreen: React.FC = () => {
                   {/* Module badges row */}
                   <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
                     <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800 tabular-nums">
-                      {selectedModule === 'OSD_SPRECHEN' ? 'ÖSD Sprechen' : 'Goethe Sprechen'} (15m &middot;{' '}
-                      {exam.sprechenTeile.length} Teile)
+                      ÖSD Sprechen (
+                      {EXAM_MODULES[selectedModule].defaultDurationMinutes}m &middot;{' '}
+                      {exam.sprechenTeile.length} Aufgaben)
                     </span>
                     <span className="rounded bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
                       CEFR A1
@@ -483,25 +627,31 @@ export const HomeScreen: React.FC = () => {
                 {/* Direct Download & Preview Options */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
-                    onClick={() => {
-                      downloadDirectPdf(exam, selectedModule);
-                      handleOpenDownload(exam, selectedModule, 'OPTIONS');
-                    }}
-                    className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-2 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
-                    title="A4 PDF herunterladen"
+                    type="button"
+                    disabled={cardBusyKey !== null}
+                    onClick={() => handleQuickCardExport(exam, 'PDF')}
+                    className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-2 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-60 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
+                    title="A4 PDF inklusive Musterlösungen herunterladen"
                   >
-                    <Printer className="h-3.5 w-3.5 text-red-600" />
+                    {cardBusyKey === `${exam.serialNumber}_PDF` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-red-600" />
+                    ) : (
+                      <Printer className="h-3.5 w-3.5 text-red-600" />
+                    )}
                     <span>PDF</span>
                   </button>
                   <button
-                    onClick={() => {
-                      downloadDocx(exam, selectedModule);
-                      handleOpenDownload(exam, selectedModule, 'OPTIONS');
-                    }}
-                    className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50/70 px-2 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300"
-                    title="Word DOCX herunterladen"
+                    type="button"
+                    disabled={cardBusyKey !== null}
+                    onClick={() => handleQuickCardExport(exam, 'DOCX')}
+                    className="flex-1 flex items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50/70 px-2 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100 disabled:opacity-60 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300"
+                    title="Word DOCX inklusive Musterlösungen herunterladen"
                   >
-                    <FileText className="h-3.5 w-3.5 text-blue-700" />
+                    {cardBusyKey === `${exam.serialNumber}_DOCX` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-700" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 text-blue-700" />
+                    )}
                     <span>DOCX</span>
                   </button>
                   <button

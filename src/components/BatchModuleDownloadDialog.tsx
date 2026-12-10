@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   BookOpen,
   Check,
@@ -32,15 +33,15 @@ interface BatchModuleDownloadDialogProps {
 }
 
 export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps> = ({
-  initialModule = 'SPRECHEN',
+  initialModule = 'OSD_SPRECHEN',
   isOpen,
   onClose,
 }) => {
   const {
-    examSets,
     osdExamSets,
     allExamSets,
     settings,
+    candidateDetails,
     downloadBatchPdf,
     downloadOmnibusPdf,
     downloadBatchDocx,
@@ -55,18 +56,15 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
   const [selectedScope, setSelectedScope] = useState<ExportScope>(initialModule);
   const [activeTab, setActiveTab] = useState<'OPTIONS' | 'PREVIEW'>('OPTIONS');
   const [previewZoom, setPreviewZoom] = useState<number>(1.0);
-  const [includeAnswers, setIncludeAnswers] = useState<boolean>(false);
+  const [includeAnswers, setIncludeAnswers] = useState<boolean>(true);
 
-  const availableSets = useMemo(() => {
-    if (selectedScope === 'OSD_SPRECHEN') return osdExamSets;
-    if (selectedScope === 'SPRECHEN') return examSets;
-    return allExamSets;
-  }, [selectedScope, examSets, osdExamSets, allExamSets]);
+  const availableSets = osdExamSets;
 
   const [selectedSetSerials, setSelectedSetSerials] = useState<string[]>(() =>
     availableSets.map((e) => e.serialNumber)
   );
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [actionStatus, setActionStatus] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const [actionMessage, setActionMessage] = useState<string>('');
   const [copiedHtml, setCopiedHtml] = useState<boolean>(false);
 
@@ -79,15 +77,17 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
     return availableSets.filter((e) => selectedSetSerials.includes(e.serialNumber));
   }, [availableSets, selectedSetSerials]);
 
-  // Generate authentic preview HTML of the batch
+  // Generate authentic preview HTML of all selected batch sets
   const previewHtml = useMemo(() => {
+    if (activeTab !== 'PREVIEW') return '';
     return ExamExportManager.generateBatchModuleHtml(
-      targetExamSets.slice(0, 3), // Show first 3 in preview for instant fast rendering
+      targetExamSets,
       selectedScope,
       settings,
-      includeAnswers
+      includeAnswers,
+      candidateDetails
     );
-  }, [targetExamSets, selectedScope, settings, includeAnswers]);
+  }, [activeTab, targetExamSets, selectedScope, settings, includeAnswers, candidateDetails]);
 
   const applyIframeZoom = () => {
     const doc = previewIframeRef.current?.contentDocument;
@@ -111,6 +111,7 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
 
   const handleClose = () => {
     dismissDownloadResult();
+    setActionStatus('idle');
     setActionMessage('');
     onClose();
   };
@@ -129,57 +130,87 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
     );
   };
 
-  const handleDownloadDocx = () => {
+  const handleDownloadDocx = async () => {
     setIsProcessing(true);
+    setActionStatus('busy');
     setActionMessage(
       lang === 'en'
         ? `Generating DOCX batch for ${targetExamSets.length} sets...`
         : `DOCX-Gesamtausgabe für ${targetExamSets.length} Sätze wird erstellt...`
     );
     try {
-      downloadBatchDocx(selectedScope, targetExamSets, includeAnswers);
+      await downloadBatchDocx(selectedScope, targetExamSets, includeAnswers);
+      setActionStatus('done');
       setActionMessage(
         lang === 'en'
           ? 'Word document (.doc) downloaded successfully!'
           : 'Word-Dokument (.doc) erfolgreich heruntergeladen!'
+      );
+    } catch (e) {
+      console.error(e);
+      setActionStatus('error');
+      setActionMessage(
+        lang === 'en'
+          ? 'Failed to generate Word batch document. Please try again.'
+          : 'Fehler bei der DOCX-Erstellung. Bitte erneut versuchen.'
       );
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     setIsProcessing(true);
+    setActionStatus('busy');
     setActionMessage(
       lang === 'en'
         ? `Preparing printable A4 PDF for ${targetExamSets.length} sets...`
         : `Druckfertiges A4 PDF für ${targetExamSets.length} Sätze wird vorbereitet...`
     );
     try {
-      downloadBatchPdf(selectedScope, targetExamSets, includeAnswers);
+      await downloadBatchPdf(selectedScope, targetExamSets, includeAnswers);
+      setActionStatus('done');
       setActionMessage(
         lang === 'en'
           ? 'A4 PDF print dialogue opened!'
           : 'A4 Druckdialog & PDF-Bereitstellung geöffnet!'
+      );
+    } catch (e) {
+      console.error(e);
+      setActionStatus('error');
+      setActionMessage(
+        lang === 'en'
+          ? 'Failed to prepare A4 print layout. Please try again.'
+          : 'Fehler bei der A4-Druckvorbereitung. Bitte erneut versuchen.'
       );
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleDownloadOmnibusPdf = () => {
+  const handleDownloadOmnibusPdf = async () => {
     setIsProcessing(true);
+    setActionStatus('busy');
     setActionMessage(
       lang === 'en'
         ? `Building consolidated PDF for ${targetExamSets.length} sets...`
         : `Erstelle Gesamtausgabe-PDF für ${targetExamSets.length} Sätze...`
     );
     try {
-      downloadOmnibusPdf(selectedScope, targetExamSets, includeAnswers);
+      await downloadOmnibusPdf(selectedScope, targetExamSets, includeAnswers);
+      setActionStatus('done');
       setActionMessage(
         lang === 'en'
           ? 'Master Omnibus PDF downloaded!'
           : 'Gesamtausgabe-PDF erfolgreich heruntergeladen!'
+      );
+    } catch (e) {
+      console.error(e);
+      setActionStatus('error');
+      setActionMessage(
+        lang === 'en'
+          ? 'Failed to build consolidated PDF. Please try again.'
+          : 'Fehler bei der Gesamt-PDF-Erstellung. Bitte erneut versuchen.'
       );
     } finally {
       setIsProcessing(false);
@@ -188,13 +219,17 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
 
   const handleDownloadZip = async () => {
     setIsProcessing(true);
+    setActionStatus('busy');
     setActionMessage(
       lang === 'en'
         ? `Generating and compressing ${targetExamSets.length} exams & solutions exclusively as PDF documents...`
         : `Generiere und komprimiere ${targetExamSets.length} Prüfungen & Musterlösungen ausschließlich als PDF-Dateien in ZIP-Archiv...`
     );
     try {
-      await downloadBatchZip(selectedScope, targetExamSets, includeAnswers);
+      await downloadBatchZip(selectedScope, targetExamSets, includeAnswers, (status) => {
+        setActionMessage(status);
+      });
+      setActionStatus('done');
       setActionMessage(
         lang === 'en'
           ? 'PDF-only ZIP archive downloaded successfully!'
@@ -202,20 +237,40 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
       );
     } catch (e) {
       console.error(e);
-      setActionMessage('Fehler bei der ZIP-Erstellung.');
+      setActionStatus('error');
+      setActionMessage(
+        lang === 'en'
+          ? 'Failed to build ZIP archive. Please try again.'
+          : 'Fehler bei der ZIP-Erstellung. Bitte erneut versuchen.'
+      );
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleDownloadHtml = () => {
+  const handleDownloadHtml = async () => {
     setIsProcessing(true);
+    setActionStatus('busy');
+    setActionMessage(
+      lang === 'en'
+        ? `Generating offline HTML omnibus for ${targetExamSets.length} sets...`
+        : `Erstelle Offline-HTML für ${targetExamSets.length} Sätze...`
+    );
     try {
-      downloadBatchHtml(selectedScope, targetExamSets, includeAnswers);
+      await downloadBatchHtml(selectedScope, targetExamSets, includeAnswers);
+      setActionStatus('done');
       setActionMessage(
         lang === 'en'
           ? 'Standalone HTML omnibus downloaded!'
           : 'Offline-HTML Gesamtausgabe heruntergeladen!'
+      );
+    } catch (e) {
+      console.error(e);
+      setActionStatus('error');
+      setActionMessage(
+        lang === 'en'
+          ? 'Failed to generate HTML omnibus. Please try again.'
+          : 'Fehler bei der HTML-Erstellung. Bitte erneut versuchen.'
       );
     } finally {
       setIsProcessing(false);
@@ -223,7 +278,16 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
   };
 
   const handleCopyHtml = () => {
-    navigator.clipboard.writeText(previewHtml);
+    const html =
+      previewHtml ||
+      ExamExportManager.generateBatchModuleHtml(
+        targetExamSets,
+        selectedScope,
+        settings,
+        includeAnswers,
+        candidateDetails
+      );
+    navigator.clipboard.writeText(html);
     setCopiedHtml(true);
     setTimeout(() => setCopiedHtml(false), 2500);
   };
@@ -231,15 +295,13 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
   const scopeTitle =
     selectedScope === 'OSD_SPRECHEN'
       ? 'ÖSD SPRECHEN EXAMS'
-      : selectedScope === 'SPRECHEN'
-      ? 'Sprechen (Goethe A1)'
       : selectedScope === 'ANSWER_KEY'
       ? lang === 'en'
         ? 'Answers & Evaluation'
         : 'Antworten & Bewertung'
       : lang === 'en'
-      ? 'All A1 Speaking Sets'
-      : 'Komplettheft (Alle A1 Sätze)';
+      ? 'All ÖSD A1 Speaking Sets'
+      : 'Komplettheft (ÖSD A1)';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-xs overflow-y-auto">
@@ -323,21 +385,19 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
                 {lang === 'en' ? 'Select Module to Download' : 'Prüfungsmodul für Stapel-Download auswählen'}
               </label>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {(['OSD_SPRECHEN', 'SPRECHEN', 'FULL_BOOKLET', 'ANSWER_KEY'] as ExportScope[]).map(
+              <div className="grid grid-cols-3 gap-2">
+                {(['OSD_SPRECHEN', 'FULL_BOOKLET', 'ANSWER_KEY'] as ExportScope[]).map(
                   (mod) => {
                     const isSelected = selectedScope === mod;
                     const label =
                       mod === 'OSD_SPRECHEN'
-                        ? 'ÖSD SPRECHEN (3)'
-                        : mod === 'SPRECHEN'
-                        ? 'Sprechen (3)'
+                        ? `ÖSD SPRECHEN (${osdExamSets.length})`
                         : mod === 'ANSWER_KEY'
                         ? lang === 'en'
                           ? 'Answers & Rubric'
                           : 'Antworten & Bewertung'
                         : lang === 'en'
-                        ? 'All 6 Sets'
+                        ? `Full Booklet (${allExamSets.length})`
                         : 'Komplettheft';
                     return (
                       <button
@@ -359,13 +419,41 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
 
             {/* Notification / Action Status Banner */}
             {actionMessage && (
-              <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
-                {isProcessing ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
-                ) : (
-                  <CheckCircle className="h-4 w-4 text-emerald-600 shrink-0" />
-                )}
-                <span>{actionMessage}</span>
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs font-semibold ${
+                  actionStatus === 'error'
+                    ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200'
+                    : actionStatus === 'done'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                    : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {isProcessing ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
+                  ) : actionStatus === 'error' ? (
+                    <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+                  ) : (
+                    <CheckCircle className="h-4 w-4 text-emerald-600 shrink-0" />
+                  )}
+                  <span>{actionMessage}</span>
+                </div>
+                {!isProcessing &&
+                  actionStatus === 'done' &&
+                  downloadResult?.success &&
+                  !downloadResult.isPrintAction &&
+                  downloadResult.blobUrl && (
+                    <a
+                      href={downloadResult.blobUrl}
+                      download={downloadResult.fileName}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800 shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'en' ? 'Save File' : 'Datei speichern'} ({downloadResult.fileSizeFormatted})
+                      </span>
+                    </a>
+                  )}
               </div>
             )}
 
@@ -555,8 +643,10 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
             <div className="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100 dark:border-slate-800">
               <span>{lang === 'en' ? 'Need an offline copy?' : 'Offline-Kopie benötigt?'}</span>
               <button
+                type="button"
                 onClick={handleDownloadHtml}
-                className="flex items-center gap-1 font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                disabled={isProcessing || targetExamSets.length === 0}
+                className="flex items-center gap-1 font-semibold text-blue-700 hover:underline disabled:opacity-50 dark:text-blue-400"
               >
                 <FileDown className="h-3.5 w-3.5" />
                 <span>{lang === 'en' ? 'Download Standalone HTML' : 'Gesamtausgabe als HTML'}</span>
@@ -569,8 +659,8 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-500">
                 {lang === 'en'
-                  ? 'Showing high-fidelity DIN A4 rendering (first sets sample):'
-                  : 'Amtliche DIN A4 Druckansicht mit echten Seitenumbrüchen:'}
+                  ? `Showing high-fidelity DIN A4 rendering (${targetExamSets.length} sets):`
+                  : `Amtliche DIN A4 Druckansicht (${targetExamSets.length} Sätze):`}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-0.5 rounded-lg border border-slate-300 bg-slate-50 px-1.5 py-0.5 dark:border-slate-700 dark:bg-slate-800">

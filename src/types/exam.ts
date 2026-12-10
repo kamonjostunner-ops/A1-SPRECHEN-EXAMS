@@ -1,4 +1,4 @@
-export type ExamModuleType = 'OSD_SPRECHEN' | 'SPRECHEN';
+export type ExamModuleType = 'OSD_SPRECHEN';
 
 export interface ExamModuleInfo {
   type: ExamModuleType;
@@ -9,32 +9,45 @@ export interface ExamModuleInfo {
 }
 
 export const EXAM_MODULES: Record<ExamModuleType, ExamModuleInfo> = {
-  SPRECHEN: {
-    type: 'SPRECHEN',
-    displayName: 'GOETHE SPRECHEN EXAMS',
-    germanName: 'GOETHE SPRECHEN EXAMS',
-    defaultDurationMinutes: 15,
-    maxPoints: 100,
-  },
   OSD_SPRECHEN: {
     type: 'OSD_SPRECHEN',
     displayName: 'ÖSD SPRECHEN EXAMS',
     germanName: 'ÖSD SPRECHEN EXAMS',
-    defaultDurationMinutes: 15,
-    maxPoints: 100,
+    defaultDurationMinutes: 10,
+    maxPoints: 75,
   },
 };
+
+export interface ExamPictureCard {
+  id: string;
+  number?: number;
+  label: string;
+  imageUrl: string;
+  caption?: string;
+}
 
 export interface SprechenTeil {
   teilNumber: number;
   title: string;
   instruction: string;
+  instructionEn?: string;
   promptContent: string;
   bulletPoints: string[];
   usefulPhrases: string[];
+  usefulPhrasesEn?: string[];
   sampleDialogueOrSpeech: string;
   sampleDialogueOrSpeechEn?: string;
+  images?: ExamPictureCard[];
   durationMinutes: number;
+}
+
+export interface CandidateDetails {
+  lastName: string;
+  firstName: string;
+  candidateId: string;
+  birthDate: string;
+  examCenter: string;
+  examDate: string;
 }
 
 export interface ExamSet {
@@ -147,4 +160,5 @@ export interface DownloadResult {
   savedPathDescription: string;
   mimeType: string;
   fileSizeFormatted: string;
+  isPrintAction?: boolean;
 }

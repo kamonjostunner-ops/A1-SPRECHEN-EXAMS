@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="skinLight" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f6cbb0"/><stop offset="100%" stop-color="#eab393"/></linearGradient>
+    <linearGradient id="skinMed" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#dfab87"/><stop offset="100%" stop-color="#c9916b"/></linearGradient>
+    <linearGradient id="skyDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#bae6fd"/><stop offset="100%" stop-color="#e0f2fe"/></linearGradient>
+    <linearGradient id="skyRain" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#cbd5e1"/></linearGradient>
+    <linearGradient id="wallWarm" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef9f2"/><stop offset="100%" stop-color="#f3eadc"/></linearGradient>
+    <linearGradient id="wallCool" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f1f5f9"/><stop offset="100%" stop-color="#e2e8f0"/></linearGradient>
+    <linearGradient id="woodCounter" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d4a373"/><stop offset="100%" stop-color="#b07d4f"/></linearGradient>
+    <linearGradient id="woodDark" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8b5e3c"/><stop offset="100%" stop-color="#6b4423"/></linearGradient>
+    
+  </defs>
+  
+  <rect width="800" height="600" fill="url(#skyDay)"/>
+  <circle cx="690" cy="90" r="46" fill="#fde047"/>
+  <path d="M0,330 Q200,295 450,320 T800,310 L800,600 L0,600 Z" fill="#86efac"/>
+  <path d="M0,435 L800,405 L800,565 L0,600 Z" fill="#d6d3d1"/>
+  <line x1="0" y1="510" x2="800" y2="480" stroke="#f8fafc" stroke-width="5" stroke-dasharray="28 20"/>
+  <g><rect x="85" y="210" width="22" height="135" fill="#78350f"/><circle cx="96" cy="185" r="58" fill="#16a34a"/><circle cx="66" cy="205" r="40" fill="#22c55e"/><circle cx="130" cy="200" r="42" fill="#15803d"/></g>
+  <g><rect x="610" y="220" width="20" height="115" fill="#78350f"/><circle cx="620" cy="195" r="52" fill="#15803d"/><circle cx="655" cy="215" r="38" fill="#22c55e"/></g>
+  <g><rect x="360" y="235" width="16" height="90" fill="#78350f"/><circle cx="368" cy="215" r="40" fill="#22c55e"/></g>
+  <g transform="translate(245,420)">
+    <circle cx="-68" cy="58" r="42" fill="none" stroke="#1e293b" stroke-width="7"/>
+    <circle cx="-68" cy="58" r="35" fill="none" stroke="#94a3b8" stroke-width="2"/>
+    <circle cx="68" cy="58" r="42" fill="none" stroke="#1e293b" stroke-width="7"/>
+    <circle cx="68" cy="58" r="35" fill="none" stroke="#94a3b8" stroke-width="2"/>
+    <path d="M-68,58 L-10,58 L26,8 L-34,8 Z M26,8 L52,58 M-34,8 L-42,-16" fill="none" stroke="#ef4444" stroke-width="7" stroke-linejoin="round"/>
+    <line x1="-54" y1="-16" x2="-26" y2="-16" stroke="#1e293b" stroke-width="6" stroke-linecap="round"/>
+    <path d="M52,58 L42,-20 L62,-26" fill="none" stroke="#334155" stroke-width="6" stroke-linecap="round"/>
+    <rect x="-48" y="-92" width="38" height="72" rx="14" fill="#f97316" transform="rotate(14 -30 -55)"/>
+    <path d="M-24,-34 L-4,26 L-10,58" fill="none" stroke="#1e3a8a" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M-12,-76 L42,-24" fill="none" stroke="#f97316" stroke-width="13" stroke-linecap="round"/>
+    <circle cx="-12" cy="-115" r="22" fill="url(#skinLight)"/>
+    <path d="M-36,-118 C-34,-146 14,-146 12,-118 Z" fill="#0284c7"/>
+    <path d="M-4,-108 Q3,-102 9,-108" stroke="#7c2d12" stroke-width="2.2" fill="none"/>
+  </g>
+  <g transform="translate(535,410)">
+    <circle cx="-68" cy="58" r="42" fill="none" stroke="#1e293b" stroke-width="7"/>
+    <circle cx="68" cy="58" r="42" fill="none" stroke="#1e293b" stroke-width="7"/>
+    <path d="M-68,58 L-10,58 L26,8 L-34,8 Z M26,8 L52,58 M-34,8 L-42,-16" fill="none" stroke="#2563eb" stroke-width="7" stroke-linejoin="round"/>
+    <line x1="-54" y1="-16" x2="-26" y2="-16" stroke="#1e293b" stroke-width="6" stroke-linecap="round"/>
+    <path d="M52,58 L42,-20 L62,-26" fill="none" stroke="#334155" stroke-width="6" stroke-linecap="round"/>
+    <rect x="-48" y="-96" width="42" height="76" rx="14" fill="#2563eb" transform="rotate(14 -30 -55)"/>
+    <path d="M-24,-34 L-4,26 L-10,58" fill="none" stroke="#1e293b" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M-12,-78 L42,-24" fill="none" stroke="#2563eb" stroke-width="14" stroke-linecap="round"/>
+    <circle cx="-10" cy="-118" r="23" fill="url(#skinMed)"/>
+    <path d="M-34,-122 C-32,-150 16,-150 14,-122 Z" fill="#dc2626"/>
+    <path d="M-2,-110 Q5,-104 11,-110" stroke="#7c2d12" stroke-width="2.2" fill="none"/>
+  </g>
+
+</svg>

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   BookOpen,
   Check,
@@ -31,13 +32,13 @@ import { EXAM_MODULES, ExamSet, ExportScope } from '../types/exam';
 
 export const DownloadScreen: React.FC = () => {
   const {
-    examSets,
     osdExamSets,
     allExamSets,
     selectedExam,
     selectExam,
     settings,
     updateSettings,
+    candidateDetails,
     downloadResult,
     dismissDownloadResult,
     downloadDirectPdf,
@@ -57,25 +58,27 @@ export const DownloadScreen: React.FC = () => {
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   // Single Exam Studio State
-  const [singleScope, setSingleScope] = useState<ExportScope>('FULL_BOOKLET');
+  const [singleScope, setSingleScope] = useState<ExportScope>('OSD_SPRECHEN');
   const [showLivePreview, setShowLivePreview] = useState<boolean>(false);
   const [previewZoom, setPreviewZoom] = useState<number>(1.0);
   const [copiedHtml, setCopiedHtml] = useState<boolean>(false);
+  const [singleBusy, setSingleBusy] = useState<string | null>(null);
+  const [catalogBusyKey, setCatalogBusyKey] = useState<string | null>(null);
+  const [batchProgressText, setBatchProgressText] = useState<string>('');
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Batch Export Studio State
-  const [batchScope, setBatchScope] = useState<ExportScope>('FULL_BOOKLET');
-  const [batchIncludeAnswers, setBatchIncludeAnswers] = useState<boolean>(false);
+  const [batchScope, setBatchScope] = useState<ExportScope>('OSD_SPRECHEN');
+  const [batchIncludeAnswers, setBatchIncludeAnswers] = useState<boolean>(true);
 
-  const availableBatchSets = useMemo(() => {
-    if (batchScope === 'OSD_SPRECHEN') return osdExamSets;
-    if (batchScope === 'SPRECHEN') return examSets;
-    return allExamSets;
-  }, [batchScope, examSets, osdExamSets, allExamSets]);
+  const availableBatchSets = osdExamSets;
 
   const [selectedSetSerials, setSelectedSetSerials] = useState<string[]>(() =>
     availableBatchSets.map((s) => s.serialNumber)
   );
-  const [isZipBuilding, setIsZipBuilding] = useState<boolean>(false);
+  const [batchBusyFormat, setBatchBusyFormat] = useState<
+    null | 'ZIP' | 'OMNIBUS' | 'DOCX' | 'PRINT' | 'HTML'
+  >(null);
 
   useEffect(() => {
     setSelectedSetSerials(availableBatchSets.map((s) => s.serialNumber));
@@ -83,7 +86,7 @@ export const DownloadScreen: React.FC = () => {
 
   // Quick Download Catalog State
   const [catalogSearch, setCatalogSearch] = useState<string>('');
-  const [catalogScope, setCatalogScope] = useState<ExportScope>('FULL_BOOKLET');
+  const [catalogScope, setCatalogScope] = useState<ExportScope>('OSD_SPRECHEN');
 
   const currentExamIndex = useMemo(() => {
     const idx = allExamSets.findIndex((e) => e.serialNumber === selectedExam.serialNumber);
@@ -96,12 +99,7 @@ export const DownloadScreen: React.FC = () => {
   );
 
   const filteredCatalog = useMemo(() => {
-    const baseSets =
-      catalogScope === 'OSD_SPRECHEN'
-        ? osdExamSets
-        : catalogScope === 'SPRECHEN'
-        ? examSets
-        : allExamSets;
+    const baseSets = osdExamSets;
     const q = catalogSearch.trim().toLowerCase();
     if (!q) return baseSets;
     return baseSets.filter(
@@ -110,12 +108,20 @@ export const DownloadScreen: React.FC = () => {
         e.title.toLowerCase().includes(q) ||
         e.theme.toLowerCase().includes(q)
     );
-  }, [allExamSets, examSets, osdExamSets, catalogScope, catalogSearch]);
+  }, [osdExamSets, catalogSearch]);
+
+  const singleIncludeAnswers = settings.includeAnswerKeyInExport;
 
   const previewHtml = useMemo(() => {
     if (!showLivePreview) return '';
-    return ExamExportManager.generateHtmlExport(selectedExam, singleScope, settings);
-  }, [showLivePreview, selectedExam, singleScope, settings]);
+    return ExamExportManager.generateHtmlExport(
+      selectedExam,
+      singleScope,
+      settings,
+      candidateDetails,
+      singleIncludeAnswers
+    );
+  }, [showLivePreview, selectedExam, singleScope, settings, candidateDetails, singleIncludeAnswers]);
 
   const applyIframeZoom = () => {
     const doc = previewIframeRef.current?.contentDocument;
@@ -156,19 +162,82 @@ export const DownloadScreen: React.FC = () => {
     );
   };
 
-  const handleBatchZipDownload = async () => {
-    if (targetBatchSets.length === 0 || isZipBuilding) return;
-    setIsZipBuilding(true);
+  const runSingleExport = async (key: string, action: () => Promise<unknown>) => {
+    if (singleBusy !== null) return;
+    setExportError(null);
+    setSingleBusy(key);
     try {
-      await downloadBatchZip(batchScope, targetBatchSets, batchIncludeAnswers);
+      await action();
+    } catch (err) {
+      console.error('Single exam export failed', err);
+      setExportError(
+        lang === 'en'
+          ? 'Failed to generate the exam export. Please try again.'
+          : 'Fehler beim Erstellen der Prüfungsdatei. Bitte erneut versuchen.'
+      );
     } finally {
-      setIsZipBuilding(false);
+      setSingleBusy(null);
+    }
+  };
+
+  const runCatalogExport = async (
+    exam: ExamSet,
+    kind: 'PDF' | 'KEY' | 'DOCX',
+    action: () => Promise<unknown>
+  ) => {
+    const busyKey = `${exam.serialNumber}_${kind}`;
+    if (catalogBusyKey !== null) return;
+    selectExam(exam);
+    setExportError(null);
+    setCatalogBusyKey(busyKey);
+    try {
+      await action();
+    } catch (err) {
+      console.error('Catalog exam export failed', err);
+      setExportError(
+        lang === 'en'
+          ? `Failed to export ${exam.serialNumber}. Please try again.`
+          : `Export von ${exam.serialNumber} fehlgeschlagen. Bitte erneut versuchen.`
+      );
+    } finally {
+      setCatalogBusyKey(null);
+    }
+  };
+
+  const handleBatchExport = async (format: 'ZIP' | 'OMNIBUS' | 'DOCX' | 'PRINT' | 'HTML') => {
+    if (targetBatchSets.length === 0 || batchBusyFormat !== null) return;
+    setExportError(null);
+    setBatchProgressText('');
+    setBatchBusyFormat(format);
+    try {
+      if (format === 'ZIP') {
+        await downloadBatchZip(batchScope, targetBatchSets, batchIncludeAnswers, (status) => {
+          setBatchProgressText(status);
+        });
+      } else if (format === 'OMNIBUS') {
+        await downloadOmnibusPdf(batchScope, targetBatchSets, batchIncludeAnswers);
+      } else if (format === 'DOCX') {
+        await downloadBatchDocx(batchScope, targetBatchSets, batchIncludeAnswers);
+      } else if (format === 'PRINT') {
+        await downloadBatchPdf(batchScope, targetBatchSets, batchIncludeAnswers);
+      } else {
+        await downloadBatchHtml(batchScope, targetBatchSets, batchIncludeAnswers);
+      }
+    } catch (err) {
+      console.error('Batch export failed', err);
+      setExportError(
+        lang === 'en'
+          ? 'Batch export failed while generating files. Please try again.'
+          : 'Stapel-Export fehlgeschlagen. Bitte erneut versuchen.'
+      );
+    } finally {
+      setBatchBusyFormat(null);
+      setBatchProgressText('');
     }
   };
 
   const scopeLabelText = (scope: ExportScope) => {
     if (scope === 'OSD_SPRECHEN') return 'ÖSD SPRECHEN EXAMS';
-    if (scope === 'SPRECHEN') return 'GOETHE SPRECHEN EXAMS';
     if (scope === 'ANSWER_KEY')
       return lang === 'en' ? 'Answers & Evaluation' : 'Antworten & Bewertung';
     return lang === 'en' ? 'Complete Booklet' : 'Komplettheft';
@@ -202,8 +271,8 @@ export const DownloadScreen: React.FC = () => {
                 </div>
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
                   {lang === 'en'
-                    ? `Direct vector PDF files, editable Word DOCX documents, PDF-only batch ZIP archives, and standalone HTML sheets for all ${allExamSets.length} A1 Sprechen & ÖSD exam sets.`
-                    : `Direkte PDF-Dateien, bearbeitbare Word-DOCX-Dokumente, reine PDF-ZIP-Archive und Offline-HTML-Bögen für alle ${allExamSets.length} A1-Sprechen- & ÖSD-Prüfungssätze.`}
+                    ? `Direct vector PDF files, editable Word DOCX documents, PDF-only batch ZIP archives, and standalone HTML sheets for ÖSD A1 Sprechen.`
+                    : `Direkte PDF-Dateien, bearbeitbare Word-DOCX-Dokumente, reine PDF-ZIP-Archive und Offline-HTML-Bögen für ÖSD A1 Sprechen.`}
                 </p>
               </div>
             </div>
@@ -220,7 +289,7 @@ export const DownloadScreen: React.FC = () => {
               </div>
               <div className="px-3">
                 <span className="block font-mono text-base font-black tabular-nums text-blue-900 dark:text-blue-400">
-                  2
+                  4
                 </span>
                 <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   {lang === 'en' ? 'Formats' : 'Formate'}
@@ -237,6 +306,27 @@ export const DownloadScreen: React.FC = () => {
             </div>
           </div>
         </section>
+
+        {/* Error Banner */}
+        {exportError && (
+          <section
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 text-xs font-semibold text-red-900 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="h-5 w-5 shrink-0 text-red-600" />
+              <span>{exportError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExportError(null)}
+              className="rounded-lg p-1 hover:bg-red-100 dark:hover:bg-red-900/40"
+              aria-label={AppStrings.close(lang)}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </section>
+        )}
 
         {/* Active Download Feedback Banner */}
         {downloadResult && downloadResult.success && (
@@ -260,7 +350,17 @@ export const DownloadScreen: React.FC = () => {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!downloadResult.isPrintAction && downloadResult.blobUrl && (
+                <a
+                  href={downloadResult.blobUrl}
+                  download={downloadResult.fileName}
+                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{lang === 'en' ? 'Save File' : 'Datei speichern'}</span>
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => handleOpenPreviewFor(selectedExam, singleScope)}
@@ -373,23 +473,19 @@ export const DownloadScreen: React.FC = () => {
                 <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   {lang === 'en' ? 'Document Scope' : 'Prüfungsumfang'}
                 </label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {(['FULL_BOOKLET', 'SPRECHEN', 'OSD_SPRECHEN'] as ExportScope[]).map((scopeOption) => {
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(['FULL_BOOKLET', 'OSD_SPRECHEN'] as ExportScope[]).map((scopeOption) => {
                     const isActive = singleScope === scopeOption;
                     const title =
                       scopeOption === 'FULL_BOOKLET'
                         ? lang === 'en'
                           ? 'Full Booklet'
                           : 'Komplettheft'
-                        : scopeOption === 'OSD_SPRECHEN'
-                        ? 'ÖSD SPRECHEN EXAMS'
-                        : 'GOETHE SPRECHEN EXAMS';
+                        : 'ÖSD SPRECHEN EXAMS';
                     const meta =
                       scopeOption === 'FULL_BOOKLET'
-                        ? '15 Min. • Teil 1–3'
-                        : scopeOption === 'OSD_SPRECHEN'
-                        ? `${EXAM_MODULES.OSD_SPRECHEN.defaultDurationMinutes} Min. • ${EXAM_MODULES.OSD_SPRECHEN.maxPoints} P.`
-                        : `${EXAM_MODULES.SPRECHEN.defaultDurationMinutes} Min. • ${EXAM_MODULES.SPRECHEN.maxPoints} P.`;
+                        ? 'ca. 10 Min. • Aufgabe 1–3'
+                        : `${EXAM_MODULES.OSD_SPRECHEN.defaultDurationMinutes} Min. • ${EXAM_MODULES.OSD_SPRECHEN.maxPoints} P.`;
                     return (
                       <button
                         key={scopeOption}
@@ -415,23 +511,34 @@ export const DownloadScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* Export Options Row: Student-Ready Notice + A4 Margin */}
-              <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/40 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-2.5">
-                  <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+              {/* Export Options Row: Include Solutions Appendix Toggle + A4 Margin */}
+              <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/20 sm:flex-row sm:items-center sm:justify-between">
+                <label className="flex cursor-pointer items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={singleIncludeAnswers}
+                    onChange={(e) =>
+                      updateSettings({ includeAnswerKeyInExport: e.target.checked })
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                  />
                   <div>
                     <span className="block text-xs font-bold text-slate-800 dark:text-slate-200">
                       {lang === 'en'
-                        ? 'Student-Ready Exam Papers (Answer-Free)'
-                        : 'Schülergerechte Prüfungsbögen (ohne Lösungen)'}
+                        ? 'Include Official Solutions, Translations & High-Score Tips (Appendix)'
+                        : 'Musterlösungen, Übersetzungen & Bewertung anhängen'}
                     </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {lang === 'en'
-                        ? 'Exam sheets contain no answers. Use the Answers & Evaluation section below for keys.'
-                        : 'Aufgabenhefte enthalten keine Antworten. Lösungen separat im Bereich unten laden.'}
+                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                      {singleIncludeAnswers
+                        ? lang === 'en'
+                          ? 'Exam pages stay answer-free; bilingual solutions, phrases, 75-pt rubric & tips start on a new page.'
+                          : 'Aufgabenbögen bleiben ohne Antworten; Lösungen, Redemittel, 75-P.-Schema & Tipps folgen separat.'
+                        : lang === 'en'
+                        ? 'Student-only exam sheets without solutions. Use the green section below for separate keys.'
+                        : 'Nur Aufgabenhefte ohne Lösungen. Antwortschlüssel separat im Bereich unten laden.'}
                     </span>
                   </div>
-                </div>
+                </label>
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
@@ -459,18 +566,31 @@ export const DownloadScreen: React.FC = () => {
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <button
                   type="button"
-                  onClick={() => downloadDirectPdf(selectedExam, singleScope)}
-                  className="flex items-center justify-between rounded-xl bg-red-700 px-4 py-3 text-left text-white shadow-xs transition hover:bg-red-800"
+                  disabled={singleBusy !== null}
+                  onClick={() =>
+                    runSingleExport('SINGLE_PDF', () =>
+                      downloadDirectPdf(selectedExam, singleScope, singleIncludeAnswers)
+                    )
+                  }
+                  className="flex items-center justify-between rounded-xl bg-red-700 px-4 py-3 text-left text-white shadow-xs transition hover:bg-red-800 disabled:opacity-60"
                 >
                   <div className="flex items-center gap-3">
-                    <FileDown className="h-5 w-5 shrink-0" />
+                    {singleBusy === 'SINGLE_PDF' ? (
+                      <Loader2 className="h-5 w-5 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="h-5 w-5 shrink-0" />
+                    )}
                     <div>
                       <span className="block text-xs font-extrabold">
                         {lang === 'en' ? 'Download Exam PDF (.pdf)' : 'Prüfungsbogen PDF (.pdf)'}
                       </span>
                       <span className="block text-[11px] text-red-100">
                         {lang === 'en'
-                          ? 'Clean exam booklet with Titelblatt'
+                          ? singleIncludeAnswers
+                            ? 'Exam booklet + bilingual solutions'
+                            : 'Clean exam booklet with Titelblatt'
+                          : singleIncludeAnswers
+                          ? 'Aufgabenheft + Musterlösungen'
                           : 'Sauberes Aufgabenheft mit Titelblatt'}
                       </span>
                     </div>
@@ -482,17 +602,32 @@ export const DownloadScreen: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() => downloadDocx(selectedExam, singleScope)}
-                  className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-left text-blue-950 transition hover:bg-blue-100 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-blue-100 dark:hover:bg-blue-950/70"
+                  disabled={singleBusy !== null}
+                  onClick={() =>
+                    runSingleExport('SINGLE_DOCX', () =>
+                      downloadDocx(selectedExam, singleScope, singleIncludeAnswers)
+                    )
+                  }
+                  className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-left text-blue-950 transition hover:bg-blue-100 disabled:opacity-60 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-blue-100 dark:hover:bg-blue-950/70"
                 >
                   <div className="flex items-center gap-3">
-                    <FileText className="h-5 w-5 shrink-0 text-blue-700 dark:text-blue-400" />
+                    {singleBusy === 'SINGLE_DOCX' ? (
+                      <Loader2 className="h-5 w-5 animate-spin shrink-0 text-blue-700 dark:text-blue-400" />
+                    ) : (
+                      <FileText className="h-5 w-5 shrink-0 text-blue-700 dark:text-blue-400" />
+                    )}
                     <div>
                       <span className="block text-xs font-extrabold">
                         {lang === 'en' ? 'Download Word DOCX' : 'Word DOCX herunterladen'}
                       </span>
                       <span className="block text-[11px] text-slate-600 dark:text-slate-400">
-                        {lang === 'en' ? 'Editable Word document' : 'Bearbeitbares Word-Dokument'}
+                        {lang === 'en'
+                          ? singleIncludeAnswers
+                            ? 'Editable Word (.doc) + solutions'
+                            : 'Editable Word document'
+                          : singleIncludeAnswers
+                          ? 'Bearbeitbares Word-Dokument + Lösungen'
+                          : 'Bearbeitbares Word-Dokument'}
                       </span>
                     </div>
                   </div>
@@ -503,11 +638,20 @@ export const DownloadScreen: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() => downloadPdf(selectedExam, singleScope)}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-900 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700/80"
+                  disabled={singleBusy !== null}
+                  onClick={() =>
+                    runSingleExport('SINGLE_PRINT', () =>
+                      downloadPdf(selectedExam, singleScope, singleIncludeAnswers)
+                    )
+                  }
+                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-900 transition hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700/80"
                 >
                   <div className="flex items-center gap-3">
-                    <Printer className="h-5 w-5 shrink-0 text-slate-700 dark:text-slate-300" />
+                    {singleBusy === 'SINGLE_PRINT' ? (
+                      <Loader2 className="h-5 w-5 animate-spin shrink-0 text-slate-700 dark:text-slate-300" />
+                    ) : (
+                      <Printer className="h-5 w-5 shrink-0 text-slate-700 dark:text-slate-300" />
+                    )}
                     <div>
                       <span className="block text-xs font-extrabold">
                         {lang === 'en' ? 'Print / Save A4 Sheet' : 'A4 Druckbogen drucken'}
@@ -524,11 +668,20 @@ export const DownloadScreen: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() => downloadHtml(selectedExam, singleScope)}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-900 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700/80"
+                  disabled={singleBusy !== null}
+                  onClick={() =>
+                    runSingleExport('SINGLE_HTML', () =>
+                      downloadHtml(selectedExam, singleScope, singleIncludeAnswers)
+                    )
+                  }
+                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-900 transition hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700/80"
                 >
                   <div className="flex items-center gap-3">
-                    <FileCode2 className="h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                    {singleBusy === 'SINGLE_HTML' ? (
+                      <Loader2 className="h-5 w-5 animate-spin shrink-0 text-emerald-700 dark:text-emerald-400" />
+                    ) : (
+                      <FileCode2 className="h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                    )}
                     <div>
                       <span className="block text-xs font-extrabold">
                         {lang === 'en' ? 'Offline HTML File' : 'Offline HTML-Datei'}
@@ -559,8 +712,8 @@ export const DownloadScreen: React.FC = () => {
                       </h4>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">
                         {lang === 'en'
-                          ? 'Separate document containing model dialogues, English translations & BEWERTUNG SPRECHEN (100 pt)'
-                          : 'Separates Dokument mit Musterdialogen, Übersetzungen & BEWERTUNG SPRECHEN (100 P.)'}
+                          ? 'Separate document containing model dialogues, English translations & BEWERTUNG SPRECHEN (75 pt)'
+                          : 'Separates Dokument mit Musterdialogen, Übersetzungen & BEWERTUNG SPRECHEN (75 P.)'}
                       </p>
                     </div>
                   </div>
@@ -577,34 +730,62 @@ export const DownloadScreen: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <button
                     type="button"
-                    onClick={() => downloadSolutionPdf(selectedExam, singleScope)}
-                    className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800"
+                    disabled={singleBusy !== null}
+                    onClick={() =>
+                      runSingleExport('SOL_PDF', () => downloadSolutionPdf(selectedExam, singleScope))
+                    }
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-60"
                   >
-                    <FileDown className="h-3.5 w-3.5 shrink-0" />
+                    {singleBusy === 'SOL_PDF' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     <span>PDF</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadDocx(selectedExam, 'ANSWER_KEY')}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    disabled={singleBusy !== null}
+                    onClick={() =>
+                      runSingleExport('SOL_DOCX', () => downloadDocx(selectedExam, 'ANSWER_KEY'))
+                    }
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                   >
-                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    {singleBusy === 'SOL_DOCX' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     <span>DOCX</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadPdf(selectedExam, 'ANSWER_KEY')}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    disabled={singleBusy !== null}
+                    onClick={() =>
+                      runSingleExport('SOL_PRINT', () => downloadPdf(selectedExam, 'ANSWER_KEY'))
+                    }
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                   >
-                    <Printer className="h-3.5 w-3.5 shrink-0" />
+                    {singleBusy === 'SOL_PRINT' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Printer className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     <span>{lang === 'en' ? 'Print' : 'Drucken'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadHtml(selectedExam, 'ANSWER_KEY')}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    disabled={singleBusy !== null}
+                    onClick={() =>
+                      runSingleExport('SOL_HTML', () => downloadHtml(selectedExam, 'ANSWER_KEY'))
+                    }
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                   >
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                    {singleBusy === 'SOL_HTML' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     <span>HTML</span>
                   </button>
                 </div>
@@ -634,8 +815,8 @@ export const DownloadScreen: React.FC = () => {
               </div>
 
               {/* Batch Module Scope */}
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {(['FULL_BOOKLET', 'SPRECHEN', 'OSD_SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((mod) => {
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['FULL_BOOKLET', 'OSD_SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((mod) => {
                   const active = batchScope === mod;
                   return (
                     <button
@@ -650,12 +831,10 @@ export const DownloadScreen: React.FC = () => {
                     >
                       {mod === 'FULL_BOOKLET'
                         ? lang === 'en'
-                          ? 'All 6'
-                          : 'Alle 6'
+                          ? `All (${allExamSets.length})`
+                          : `Alle (${allExamSets.length})`
                         : mod === 'OSD_SPRECHEN'
-                        ? 'ÖSD (3)'
-                        : mod === 'SPRECHEN'
-                        ? 'Goethe (3)'
+                        ? `ÖSD (${osdExamSets.length})`
                         : lang === 'en'
                         ? 'Answers'
                         : 'Antworten'}
@@ -729,12 +908,12 @@ export const DownloadScreen: React.FC = () => {
               <div className="space-y-2">
                 <button
                   type="button"
-                  disabled={targetBatchSets.length === 0 || isZipBuilding}
-                  onClick={handleBatchZipDownload}
+                  disabled={targetBatchSets.length === 0 || batchBusyFormat !== null}
+                  onClick={() => handleBatchExport('ZIP')}
                   className="flex w-full items-center justify-between rounded-xl bg-amber-500 px-4 py-3 text-slate-950 shadow-xs transition hover:bg-amber-400 disabled:opacity-50"
                 >
                   <div className="flex items-center gap-2.5 text-left">
-                    {isZipBuilding ? (
+                    {batchBusyFormat === 'ZIP' ? (
                       <Loader2 className="h-5 w-5 animate-spin shrink-0" />
                     ) : (
                       <Archive className="h-5 w-5 shrink-0" />
@@ -746,7 +925,9 @@ export const DownloadScreen: React.FC = () => {
                           : `ZIP-Archiv (Nur PDF, ${targetBatchSets.length} Sätze)`}
                       </span>
                       <span className="block text-[11px] font-medium text-slate-900/80">
-                        {lang === 'en'
+                        {batchBusyFormat === 'ZIP' && batchProgressText
+                          ? batchProgressText
+                          : lang === 'en'
                           ? 'Master Omnibus + Individual Exam & Solution PDFs'
                           : 'Gesamtausgabe + Einzel-PDFs & Lösungs-PDFs'}
                       </span>
@@ -760,49 +941,57 @@ export const DownloadScreen: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={targetBatchSets.length === 0}
-                    onClick={() =>
-                      downloadOmnibusPdf(batchScope, targetBatchSets, batchIncludeAnswers)
-                    }
+                    disabled={targetBatchSets.length === 0 || batchBusyFormat !== null}
+                    onClick={() => handleBatchExport('OMNIBUS')}
                     className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-red-700 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:opacity-50"
                   >
-                    <FileDown className="h-4 w-4 shrink-0" />
+                    {batchBusyFormat === 'OMNIBUS' ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="h-4 w-4 shrink-0" />
+                    )}
                     <span>{lang === 'en' ? 'Omnibus PDF' : 'Gesamt-PDF'}</span>
                   </button>
 
                   <button
                     type="button"
-                    disabled={targetBatchSets.length === 0}
-                    onClick={() =>
-                      downloadBatchDocx(batchScope, targetBatchSets, batchIncludeAnswers)
-                    }
+                    disabled={targetBatchSets.length === 0 || batchBusyFormat !== null}
+                    onClick={() => handleBatchExport('DOCX')}
                     className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-700 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-blue-800 disabled:opacity-50"
                   >
-                    <FileText className="h-4 w-4 shrink-0" />
+                    {batchBusyFormat === 'DOCX' ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    ) : (
+                      <FileText className="h-4 w-4 shrink-0" />
+                    )}
                     <span>{lang === 'en' ? 'Batch DOCX' : 'Gesamt-DOCX'}</span>
                   </button>
 
                   <button
                     type="button"
-                    disabled={targetBatchSets.length === 0}
-                    onClick={() =>
-                      downloadBatchPdf(batchScope, targetBatchSets, batchIncludeAnswers)
-                    }
+                    disabled={targetBatchSets.length === 0 || batchBusyFormat !== null}
+                    onClick={() => handleBatchExport('PRINT')}
                     className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    <Printer className="h-3.5 w-3.5 shrink-0" />
+                    {batchBusyFormat === 'PRINT' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Printer className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     <span>{lang === 'en' ? 'A4 Print Batch' : 'A4 Stapeldruck'}</span>
                   </button>
 
                   <button
                     type="button"
-                    disabled={targetBatchSets.length === 0}
-                    onClick={() =>
-                      downloadBatchHtml(batchScope, targetBatchSets, batchIncludeAnswers)
-                    }
+                    disabled={targetBatchSets.length === 0 || batchBusyFormat !== null}
+                    onClick={() => handleBatchExport('HTML')}
                     className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                    {batchBusyFormat === 'HTML' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     <span>{lang === 'en' ? 'Batch HTML' : 'Gesamt-HTML'}</span>
                   </button>
                 </div>
@@ -877,18 +1066,36 @@ export const DownloadScreen: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadDirectPdf(selectedExam, singleScope)}
-                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800"
+                  disabled={singleBusy !== null}
+                  onClick={() =>
+                    runSingleExport('PREVIEW_PDF', () =>
+                      downloadDirectPdf(selectedExam, singleScope, singleIncludeAnswers)
+                    )
+                  }
+                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
                 >
-                  <FileDown className="h-3.5 w-3.5" />
+                  {singleBusy === 'PREVIEW_PDF' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileDown className="h-3.5 w-3.5" />
+                  )}
                   <span>PDF</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadDocx(selectedExam, singleScope)}
-                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800"
+                  disabled={singleBusy !== null}
+                  onClick={() =>
+                    runSingleExport('PREVIEW_DOCX', () =>
+                      downloadDocx(selectedExam, singleScope, singleIncludeAnswers)
+                    )
+                  }
+                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60"
                 >
-                  <FileText className="h-3.5 w-3.5" />
+                  {singleBusy === 'PREVIEW_DOCX' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5" />
+                  )}
                   <span>DOCX</span>
                 </button>
                 <button
@@ -920,12 +1127,16 @@ export const DownloadScreen: React.FC = () => {
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 {lang === 'en'
-                  ? 'All Exam Sets — Quick Direct Downloads'
-                  : 'Alle Prüfungssätze — Direkt-Downloads'}
+                  ? `All ${osdExamSets.length} Exam Sets & Solutions — Quick Direct Downloads`
+                  : `Alle ${osdExamSets.length} Prüfungssätze & Lösungen — Direkt-Downloads`}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {lang === 'en'
-                  ? 'Download any individual exam set or official solution sheet in one click'
+                  ? singleIncludeAnswers
+                    ? 'PDF & DOCX buttons include bilingual solutions, translations & scoring tips — or click Key for solutions only'
+                    : 'Download any individual exam set or dedicated solution sheet in one click'
+                  : singleIncludeAnswers
+                  ? 'PDF & DOCX enthalten Aufgaben + zweisprachige Musterlösungen & Tipps — oder nur Lösung über Lösung'
                   : 'Jeden Prüfungssatz oder Lösungsschlüssel mit einem Klick herunterladen'}
               </p>
             </div>
@@ -933,7 +1144,7 @@ export const DownloadScreen: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               {/* Catalog Scope Filter */}
               <div className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-800">
-                {(['FULL_BOOKLET', 'OSD_SPRECHEN', 'SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((sc) => (
+                {(['FULL_BOOKLET', 'OSD_SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((sc) => (
                   <button
                     key={sc}
                     type="button"
@@ -946,12 +1157,10 @@ export const DownloadScreen: React.FC = () => {
                   >
                     {sc === 'FULL_BOOKLET'
                       ? lang === 'en'
-                        ? 'All 6'
-                        : 'Alle 6'
+                        ? `All (${allExamSets.length})`
+                        : `Alle (${allExamSets.length})`
                       : sc === 'OSD_SPRECHEN'
                       ? 'ÖSD SPRECHEN'
-                      : sc === 'SPRECHEN'
-                      ? 'Sprechen'
                       : lang === 'en'
                       ? 'Answers'
                       : 'Antworten'}
@@ -991,15 +1200,11 @@ export const DownloadScreen: React.FC = () => {
                         {exam.serialNumber}
                       </span>
                       <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                        {catalogScope === 'FULL_BOOKLET'
-                          ? exam.serialNumber.startsWith('OSD-')
-                            ? 'ÖSD A1 Sprechen'
-                            : 'Goethe A1 Sprechen'
-                          : catalogScope === 'ANSWER_KEY'
+                        {catalogScope === 'ANSWER_KEY'
                           ? 'Lösungen & Bewertung'
                           : catalogScope === 'OSD_SPRECHEN'
                           ? 'ÖSD SPRECHEN'
-                          : 'Sprechen'}
+                          : 'ÖSD A1 Sprechen'}
                       </span>
                     </div>
                     <h4 className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white line-clamp-1">
@@ -1013,35 +1218,51 @@ export const DownloadScreen: React.FC = () => {
                   <div className="mt-3.5 flex items-center gap-1.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
                     <button
                       type="button"
-                      onClick={() => {
-                        selectExam(exam);
-                        downloadDirectPdf(exam, catalogScope);
-                      }}
-                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-red-700 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-red-800"
+                      disabled={catalogBusyKey !== null}
+                      onClick={() =>
+                        runCatalogExport(exam, 'PDF', () =>
+                          downloadDirectPdf(exam, catalogScope, singleIncludeAnswers)
+                        )
+                      }
+                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-red-700 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:opacity-60"
                     >
-                      <FileDown className="h-3.5 w-3.5" />
+                      {catalogBusyKey === `${exam.serialNumber}_PDF` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FileDown className="h-3.5 w-3.5" />
+                      )}
                       <span>PDF</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        selectExam(exam);
-                        downloadSolutionPdf(exam, catalogScope);
-                      }}
-                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      disabled={catalogBusyKey !== null}
+                      onClick={() =>
+                        runCatalogExport(exam, 'KEY', () => downloadSolutionPdf(exam, catalogScope))
+                      }
+                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
                     >
-                      <BookOpen className="h-3.5 w-3.5" />
+                      {catalogBusyKey === `${exam.serialNumber}_KEY` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <BookOpen className="h-3.5 w-3.5" />
+                      )}
                       <span>{lang === 'en' ? 'Key' : 'Lösung'}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        selectExam(exam);
-                        downloadDocx(exam, catalogScope);
-                      }}
-                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                      disabled={catalogBusyKey !== null}
+                      onClick={() =>
+                        runCatalogExport(exam, 'DOCX', () =>
+                          downloadDocx(exam, catalogScope, singleIncludeAnswers)
+                        )
+                      }
+                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100 disabled:opacity-60 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
                     >
-                      <FileText className="h-3.5 w-3.5" />
+                      {catalogBusyKey === `${exam.serialNumber}_DOCX` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="h-3.5 w-3.5" />
+                      )}
                       <span>DOCX</span>
                     </button>
                     <button

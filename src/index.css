@@ -8,11 +8,41 @@
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
   body {
     background: white !important;
     color: black !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
   header, nav, button {
     display: none !important;
+  }
+  .a4-print-canvas {
+    transform: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .a4-print-canvas > * + * {
+    margin-top: 0 !important;
+  }
+  .a4-sheet {
+    width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    max-height: 297mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-after: always;
+    break-after: page;
+    overflow: hidden !important;
+  }
+  .a4-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
 }

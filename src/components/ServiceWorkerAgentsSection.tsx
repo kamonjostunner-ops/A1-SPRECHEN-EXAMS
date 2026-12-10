@@ -60,7 +60,7 @@ export const ServiceWorkerAgentsSection: React.FC = () => {
 
   // Agent 2 state (Smooth Conversion & Separate Downloads)
   const [selectedSerial, setSelectedSerial] = useState<string>(
-    examSets[0]?.serialNumber || 'DE-A1-SP-01'
+    examSets[0]?.serialNumber || 'OSD-A1-SP-01'
   );
   const [selectedScope, setSelectedScope] = useState<ExportScope>('FULL_BOOKLET');
   const [isConvertingPdf, setIsConvertingPdf] = useState(false);
@@ -292,8 +292,8 @@ export const ServiceWorkerAgentsSection: React.FC = () => {
               </h3>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {lang === 'en'
-                  ? `Guarantees 100% adherence to Goethe-Institut / ÖSD A1 physical A4 dimensions, typography, seals, and 3-part speaking structures.`
-                  : `Stellt sicher, dass alle ${examSets.length} Sätze den offiziellen DIN A4-Druckmaßen, Goethe/ÖSD-A1-Schriftarten, Siegeln und Sprechen-Strukturen entsprechen.`}
+                  ? `Guarantees 100% adherence to ÖSD Zertifikat A1 physical A4 dimensions, typography, seals, and 3-part speaking structures.`
+                  : `Stellt sicher, dass alle ${examSets.length} Sätze den offiziellen DIN A4-Druckmaßen, ÖSD-A1-Schriftarten, Siegeln und Sprechen-Strukturen entsprechen.`}
               </p>
             </div>
           </div>
@@ -521,9 +521,6 @@ export const ServiceWorkerAgentsSection: React.FC = () => {
                 <option value="OSD_SPRECHEN">
                   {lang === 'en' ? 'ÖSD SPRECHEN EXAMS' : 'ÖSD SPRECHEN EXAMS'}
                 </option>
-                <option value="SPRECHEN">
-                  {lang === 'en' ? 'Sprechen (Goethe A1)' : 'Sprechen (Goethe A1)'}
-                </option>
                 <option value="ANSWER_KEY">
                   {lang === 'en' ? 'Model Dialogues & Evaluation Rubric' : 'Musterdialoge & Bewertung'}
                 </option>
@@ -616,10 +613,12 @@ export const ServiceWorkerAgentsSection: React.FC = () => {
                           className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                             log.format === 'PDF'
                               ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                              : log.format === 'BATCH'
+                              ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300'
                               : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
                           }`}
                         >
-                          {log.format}
+                          {log.format === 'BATCH' ? 'ZIP (PDF)' : log.format}
                         </span>
                       </td>
                       <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{log.scope}</td>

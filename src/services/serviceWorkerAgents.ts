@@ -107,7 +107,7 @@ export class ExamVisualAndStructureAgent {
       },
       {
         ruleId: 'VIS-TYPO-HIERARCHY',
-        title: 'Official Goethe / ÖSD A1 Typographic Hierarchy',
+        title: 'Official ÖSD A1 Typographic Hierarchy',
         description:
           'High-contrast sans-serif DIN/Frutiger/Segoe layout with dark blue sub-headers and distinct bold leads.',
         status: 'PASS' as const,
@@ -115,9 +115,9 @@ export class ExamVisualAndStructureAgent {
       },
       {
         ruleId: 'VIS-TASK-LAYOUT',
-        title: 'Authentic A1 Speaking Task Card Layout',
+        title: 'Authentic ÖSD A1 Speaking Task Card Layout',
         description:
-          'Standardized task containers for Parts 1–3, clean Leitpunkte boxes, and Goethe/ÖSD A1 badges.',
+          'Standardized task containers for Aufgaben 1–3, clean Leitfragen boxes, and ÖSD A1 badges.',
         status: 'PASS' as const,
         details: 'High-fidelity CEFR A1 layout standards verified on all A4 export templates.',
       },
@@ -128,10 +128,10 @@ export class ExamVisualAndStructureAgent {
     const structuralRules = [
       {
         ruleId: 'STR-SPRECHEN-3',
-        module: 'Sprechen & ÖSD Sprechen (A1)',
-        title: '3 Oral Communication Parts (15 Min.)',
+        module: 'ÖSD SPRECHEN EXAMS (A1)',
+        title: '3 Oral Communication Tasks (ca. 10 Min.)',
         requiredSpecs:
-          'Goethe A1 (Teil 1–3: Vorstellung, Bitten um Info, Bitten) & ÖSD A1 (Aufgabe 1–3: Kontakt, Bildimpuls, Planen)',
+          'ÖSD Zertifikat A1 (Aufgabe 1: Sich vorstellen, Aufgabe 2: Situationen beschreiben, Aufgabe 3: Miteinander sprechen — je 25 Punkte)',
         status: (validSprechenSetsCount === examSets.length ? 'PASS' : 'WARN') as
           | 'PASS'
           | 'WARN'
@@ -161,8 +161,8 @@ export class ExamVisualAndStructureAgent {
    */
   public static standardizeExam(exam: ExamSet): ExamSet {
     const copy: ExamSet = JSON.parse(JSON.stringify(exam));
-    if (!copy.examBoard) copy.examBoard = 'Goethe-Institut / ÖSD A1';
-    if (!copy.subtitle) copy.subtitle = 'Zertifikat A1 — Modul Sprechen';
+    if (!copy.examBoard) copy.examBoard = 'ÖSD Zertifikat A1';
+    if (!copy.subtitle) copy.subtitle = 'Zertifikat A1 — ÖSD Sprechen';
     return copy;
   }
 }
@@ -205,25 +205,7 @@ export class DocumentConversionAndExportAgent {
     settings: AppExamSettings
   ): Promise<ConversionTaskLog> {
     const start = performance.now();
-    const result = ExamExportManager.printOrSaveA4Pdf(examSet, scope, settings);
-
-    try {
-      const htmlContent = ExamExportManager.generateHtmlExport(examSet, scope, settings);
-      const scopeLabel = scope === 'FULL_BOOKLET' ? 'Komplett_Pruefungssatz' : scope;
-      const pdfFileName = `${examSet.serialNumber}_${scopeLabel}_A1_German_Exams.pdf`;
-      const pdfBlob = new Blob([htmlContent], { type: 'application/pdf;charset=utf-8' });
-      const downloadUrl = URL.createObjectURL(pdfBlob);
-      const downloadLink = document.createElement('a');
-      downloadLink.href = downloadUrl;
-      downloadLink.download = pdfFileName;
-      downloadLink.style.display = 'none';
-      document.body.appendChild(downloadLink);
-      downloadLink.click();
-      document.body.removeChild(downloadLink);
-    } catch (e) {
-      console.warn('Direct PDF trigger note:', e);
-    }
-
+    const result = await ExamExportManager.downloadDirectPdf(examSet, scope, settings);
     const elapsed = Math.round(performance.now() - start);
 
     const log: ConversionTaskLog = {
@@ -250,7 +232,7 @@ export class DocumentConversionAndExportAgent {
     settings: AppExamSettings
   ): Promise<ConversionTaskLog> {
     const start = performance.now();
-    const result = ExamExportManager.downloadDocx(examSet, scope, settings);
+    const result = await ExamExportManager.downloadDocx(examSet, scope, settings);
     const elapsed = Math.round(performance.now() - start);
 
     const log: ConversionTaskLog = {
@@ -278,16 +260,54 @@ export class DocumentConversionAndExportAgent {
     settings: AppExamSettings,
     onProgress?: (current: number, total: number) => void
   ): Promise<void> {
-    for (let i = 0; i < examSets.length; i++) {
-      const exam = examSets[i];
-      if (onProgress) onProgress(i + 1, examSets.length);
-      if (format === 'PDF') {
-        await this.convertToOfficialPdf(exam, scope, settings);
-      } else {
-        await this.convertToOfficialDocx(exam, scope, settings);
-      }
-      await new Promise((r) => setTimeout(r, 400));
+    const start = performance.now();
+    if (format === 'PDF') {
+      const result = await ExamExportManager.downloadModuleBatchZip(
+        examSets,
+        scope,
+        settings,
+        true,
+        undefined,
+        (status) => {
+          const match = status.match(/(\d+)\s*\/\s*(\d+)/);
+          if (match && onProgress) {
+            onProgress(Number(match[1]), Number(match[2]));
+          }
+        }
+      );
+      onProgress?.(examSets.length, examSets.length);
+      this.recordLog({
+        id: `batch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+        timestamp: Date.now(),
+        serialNumber: `ALLE-${examSets.length}`,
+        examTitle: `Complete PDF Package (${examSets.length} Sets)`,
+        scope,
+        format: 'BATCH',
+        fileName: result.fileName,
+        fileSizeFormatted: result.fileSizeFormatted,
+        status: 'COMPLETED',
+        durationMs: Math.round(performance.now() - start),
+        blobUrl: result.blobUrl,
+      });
+      return;
     }
+
+    onProgress?.(1, examSets.length);
+    const result = await ExamExportManager.downloadModuleBatchDocx(examSets, scope, settings, true);
+    onProgress?.(examSets.length, examSets.length);
+    this.recordLog({
+      id: `batch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      timestamp: Date.now(),
+      serialNumber: `ALLE-${examSets.length}`,
+      examTitle: `Complete DOCX Package (${examSets.length} Sets)`,
+      scope,
+      format: 'DOCX',
+      fileName: result.fileName,
+      fileSizeFormatted: result.fileSizeFormatted,
+      status: 'COMPLETED',
+      durationMs: Math.round(performance.now() - start),
+      blobUrl: result.blobUrl,
+    });
   }
 
   public static clearLogs(): void {

@@ -33,8 +33,8 @@ const COLOR_THEMES: {
 }[] = [
   {
     id: 'goethe_classic',
-    nameEn: 'Goethe Classic',
-    nameDe: 'Goethe Klassisch',
+    nameEn: 'Academic Classic',
+    nameDe: 'Akademisch Klassisch',
     descEn: 'Academic Navy & Imperial Gold',
     descDe: 'Akademisches Marineblau & Kaiserliches Gold',
     colors: ['#1E3A8A', '#D97706', '#DC2626'],
@@ -74,7 +74,7 @@ const COLOR_THEMES: {
 ];
 
 export const SettingsScreen: React.FC = () => {
-  const { settings, updateSettings, setLanguage, examSets, osdExamSets, allExamSets, resetAllExamsToDefault, navigateTo } = useExam();
+  const { settings, updateSettings, setLanguage, osdExamSets, allExamSets, resetAllExamsToDefault, navigateTo } = useExam();
   const lang = settings.appLanguage;
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetToast, setResetToast] = useState(false);
@@ -366,8 +366,8 @@ export const SettingsScreen: React.FC = () => {
           </div>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {lang === 'en'
-              ? `Currently managing ${allExamSets.length} A1 exam sets (${examSets.length} Sprechen & ${osdExamSets.length} ÖSD SPRECHEN EXAMS). Use the Editor to customize tasks or reset to official defaults.`
-              : `Aktuell sind ${allExamSets.length} A1-Prüfungssätze geladen (${examSets.length} Sprechen & ${osdExamSets.length} ÖSD SPRECHEN EXAMS). Bearbeiten Sie Aufgaben im Editor oder setzen Sie die Sätze auf den Standard zurück.`}
+              ? `Currently managing ${allExamSets.length} A1 exam ${allExamSets.length === 1 ? 'set' : 'sets'} (${osdExamSets.length} ÖSD SPRECHEN EXAMS). Use the Editor to customize tasks or reset to official defaults.`
+              : `Aktuell ${allExamSets.length === 1 ? 'ist' : 'sind'} ${allExamSets.length} A1-Prüfungssatz (${osdExamSets.length} ÖSD SPRECHEN EXAMS) geladen. Bearbeiten Sie Aufgaben im Editor oder setzen Sie die Sätze auf den Standard zurück.`}
           </p>
           <div className="mt-4 flex flex-wrap gap-2.5">
             <button
@@ -457,8 +457,8 @@ export const SettingsScreen: React.FC = () => {
             </div>
             <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {lang === 'en'
-                ? `Reset all ${allExamSets.length} exam sets to official default content? Custom changes will be restored to original Goethe/ÖSD A1 versions.`
-                : `Möchten Sie wirklich alle ${allExamSets.length} Prüfungssätze auf die offiziellen Standardtexte zurücksetzen? Alle individuellen Änderungen werden überschrieben.`}
+                ? `Reset all ${allExamSets.length} exam sets to official default content? Custom changes will be restored to original ÖSD Zertifikat A1 versions.`
+                : `Möchten Sie wirklich alle ${allExamSets.length} Prüfungssätze auf die offiziellen ÖSD A1 Standardtexte zurücksetzen? Alle individuellen Änderungen werden überschrieben.`}
             </p>
             <div className="mt-6 flex justify-end gap-2.5">
               <button

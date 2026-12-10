@@ -6,9 +6,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { useExam } from '../context/ExamContext';
 import {
-  getTeil2TopicLabel,
-  SPRECHEN_FOLIEN,
   SPRECHEN_OVERVIEW_ROWS,
   SPRECHEN_RUBRIC_ROWS,
   SPRECHEN_TIMING,
@@ -17,6 +16,10 @@ import {
   ExamSet,
   ExportScope,
 } from '../types/exam';
+import {
+  splitAnswerBlocksByPictures,
+  updateAnswerBlockForPicture,
+} from '../utils/osdAnswerHelpers';
 
 interface A4LiveExamEditorProps {
   exam: ExamSet;
@@ -35,12 +38,11 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
   onPrintPdf,
   lang = 'de',
 }) => {
-  const [activeModuleFilter, setActiveModuleFilter] = useState<'ALL' | 'SPRECHEN'>('ALL');
+  const { candidateDetails, updateCandidateDetails } = useExam();
+  const [activeModuleFilter, setActiveModuleFilter] = useState<'ALL' | 'OSD_SPRECHEN' | 'ANSWERS'>('ALL');
   const [zoomScale, setZoomScale] = useState<number>(0.92);
   const [editModeActive, setEditModeActive] = useState<boolean>(true);
   const [activeEditingField, setActiveEditingField] = useState<string | null>(null);
-
-  const isOsd = exam.serialNumber.startsWith('OSD-');
 
   // -------------------------------------------------------------
   // MUTATION HELPERS
@@ -147,7 +149,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
         </span>
       </div>
       <div className="text-[9pt] font-bold text-slate-700">
-        Goethe-Institut &bull; ÖSD &bull; {moduleTitle}
+        ÖSD Zertifikat A1 &bull; {moduleTitle}
       </div>
     </div>
   );
@@ -155,7 +157,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
   return (
     <div className="flex flex-col rounded-2xl border border-slate-200 bg-slate-200/90 shadow-xl overflow-hidden dark:border-slate-800 dark:bg-slate-950">
       {/* A4 LIVE EDITOR TOOLBAR */}
-      <div className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-300 bg-slate-900 px-4 py-2.5 text-white shadow-md">
+      <div className="print:hidden sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-300 bg-slate-900 px-4 py-2.5 text-white shadow-md">
         {/* Left: Section Title & Module Filter */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 mr-2">
@@ -169,8 +171,9 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
           {/* Module Filter Tabs */}
           <div className="flex items-center rounded-xl bg-slate-800 p-1 text-xs font-semibold">
             {[
-              { id: 'ALL' as const, label: 'Titelblatt + Sprechen' },
-              { id: 'SPRECHEN' as const, label: 'Nur Sprechen' },
+              { id: 'ALL' as const, label: 'Titelblatt + Fragenbogen' },
+              { id: 'OSD_SPRECHEN' as const, label: 'Nur Fragenbogen' },
+              { id: 'ANSWERS' as const, label: 'Antworten & Bewertung (Getrennt)' },
             ].map((m) => (
               <button
                 key={m.id}
@@ -246,7 +249,9 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 onPrintPdf(
                   activeModuleFilter === 'ALL'
                     ? 'FULL_BOOKLET'
-                    : (activeModuleFilter as ExportScope)
+                    : activeModuleFilter === 'ANSWERS'
+                    ? 'ANSWER_KEY'
+                    : 'OSD_SPRECHEN'
                 )
               }
               className="flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-red-700"
@@ -276,7 +281,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
       </div>
 
       {/* Info notice bar */}
-      <div className="bg-amber-50 border-b border-amber-200/80 px-4 py-1.5 text-xs text-amber-950 dark:bg-amber-950/40 dark:border-amber-900/60 dark:text-amber-200 flex items-center justify-between">
+      <div className="print:hidden bg-amber-50 border-b border-amber-200/80 px-4 py-1.5 text-xs text-amber-950 dark:bg-amber-950/40 dark:border-amber-900/60 dark:text-amber-200 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <PenLine className="h-4 w-4 text-amber-700 dark:text-amber-400 shrink-0" />
           <span>
@@ -291,21 +296,22 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
       </div>
 
       {/* A4 PAPER CANVAS WRAPPER */}
-      <div className="overflow-auto p-4 sm:p-8 flex justify-center bg-slate-300/80 dark:bg-slate-950/90 min-h-[800px]">
+      <div className="overflow-auto p-4 sm:p-8 flex justify-center bg-slate-300/80 dark:bg-slate-950/90 min-h-[800px] print:p-0 print:bg-white print:overflow-visible print:min-h-0">
         <div
           style={{
             transform: `scale(${zoomScale})`,
             transformOrigin: 'top center',
             transition: 'transform 0.15s ease-out',
           }}
-          className="space-y-12"
+          className="a4-print-canvas space-y-12 print:space-y-0"
         >
           {/* ======================================================= */}
           {/* A4 PAGE 1: MERGED MINIMALISTIC TITELBLATT & ÜBERSICHT   */}
           {/* ======================================================= */}
+          {activeModuleFilter === 'ALL' && (
           <article
             id="a4-page-titelblatt"
-            className="relative w-[210mm] min-h-[297mm] bg-white text-slate-900 p-[15mm] shadow-2xl border border-slate-300 print:shadow-none print:border-none mx-auto select-text font-sans flex flex-col justify-between"
+            className="a4-sheet relative w-[210mm] h-[297mm] overflow-hidden box-border bg-white text-slate-900 p-[13mm] shadow-2xl border border-slate-300 print:shadow-none print:border-none mx-auto select-text font-sans flex flex-col justify-between"
             style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
           >
             <div>
@@ -315,7 +321,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
               <span aria-hidden="true" className="absolute bottom-2.5 left-2.5 h-2.5 w-2.5 bg-slate-900" />
               <span aria-hidden="true" className="absolute bottom-2.5 right-2.5 h-2.5 w-2.5 bg-slate-900" />
 
-              {/* 3-Column ÖSD / Goethe Institutional Masthead */}
+              {/* 3-Column ÖSD Institutional Masthead */}
               <div className="flex items-center justify-between gap-4 pb-2 border-b-[1.5px] border-slate-900">
                 <div className="shrink-0">
                   <div className="text-[18pt] font-black leading-none tracking-tight text-[#0B4F8A]">
@@ -326,13 +332,11 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                   </div>
                 </div>
                 <div className="bg-slate-900 text-white px-5 py-1.5 text-[8.8pt] font-bold tracking-wide text-center">
-                  {isOsd
-                    ? 'ÖSD Zertifikat A1 · ÖSD SPRECHEN EXAMS'
-                    : 'Goethe-Zertifikat A1 / ÖSD A1 · Modul Sprechen'}
+                  ÖSD Zertifikat A1 &middot; ÖSD SPRECHEN EXAMS
                 </div>
                 <div className="text-right shrink-0">
                   <div className="text-[10pt] font-black text-slate-900 leading-tight">
-                    GOETHE-INSTITUT
+                    ÖSD ZERTIFIKAT A1
                   </div>
                   <div className="text-[7.2pt] font-bold text-teal-600 tracking-wider">
                     ZERTIFIZIERT &middot; CEFR A1
@@ -354,9 +358,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
               <div className="bg-slate-900 text-white px-4 py-3 mb-3.5 flex items-center justify-between gap-4">
                 <div>
                   <h1 className="text-[13.5pt] font-black tracking-wide text-white m-0">
-                    {isOsd
-                      ? 'ÖSD ZERTIFIKAT A1 · SPRECHEN'
-                      : 'GOETHE-ZERTIFIKAT A1 / START DEUTSCH 1'}
+                    ÖSD ZERTIFIKAT A1 &middot; SPRECHEN
                   </h1>
                   <div className="text-[8.6pt] font-bold text-amber-400 mt-1">
                     MODUL SPRECHEN (MÜNDLICHER AUSDRUCK) &middot;{' '}
@@ -381,63 +383,81 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 </div>
                 <div className="grid grid-cols-2 divide-x divide-slate-200 border-b border-slate-200">
                   <div className="px-3 py-2">
-                    <div className="text-[7.5pt] font-bold text-slate-700 mb-2">
+                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1">
                       Familienname / Nachname:
                     </div>
-                    <div className="border-b border-slate-500 h-3.5" />
+                    <div className="border-b border-slate-500 min-h-[16px] text-[9pt] font-semibold text-slate-900">
+                      {renderInlineInput(
+                        candidateDetails.lastName,
+                        (v) => updateCandidateDetails({ lastName: v }),
+                        'cand_lastName',
+                        { placeholder: ' ', labelHint: 'Familienname' }
+                      )}
+                    </div>
                   </div>
                   <div className="px-3 py-2">
-                    <div className="text-[7.5pt] font-bold text-slate-700 mb-2">
+                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1">
                       Vorname(n):
                     </div>
-                    <div className="border-b border-slate-500 h-3.5" />
+                    <div className="border-b border-slate-500 min-h-[16px] text-[9pt] font-semibold text-slate-900">
+                      {renderInlineInput(
+                        candidateDetails.firstName,
+                        (v) => updateCandidateDetails({ firstName: v }),
+                        'cand_firstName',
+                        { placeholder: ' ', labelHint: 'Vorname' }
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 divide-x divide-slate-200 border-b border-slate-200">
                   <div className="px-3 py-2">
-                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1.5">
+                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1">
                       Teilnehmernummer (ID):
                     </div>
                     <div className="flex items-center gap-1">
                       {Array.from({ length: 8 }).map((_, i) => (
                         <span
                           key={i}
-                          className="inline-block w-4 h-4.5 border border-slate-900 bg-white"
-                        />
+                          className="inline-flex items-center justify-center w-4 h-4.5 border border-slate-900 bg-white font-mono text-[8pt] font-bold text-slate-900"
+                        >
+                          {candidateDetails.candidateId[i] || ''}
+                        </span>
                       ))}
                     </div>
                   </div>
                   <div className="px-3 py-2">
-                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1.5">
+                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1">
                       Geburtsdatum (TT.MM.JJJJ):
                     </div>
-                    <div className="flex items-center gap-1">
-                      {[0, 1].map((i) => (
-                        <span key={`gd${i}`} className="inline-block w-4 h-4.5 border border-slate-900 bg-white" />
-                      ))}
-                      <span className="font-bold text-slate-900 text-xs">.</span>
-                      {[0, 1].map((i) => (
-                        <span key={`gm${i}`} className="inline-block w-4 h-4.5 border border-slate-900 bg-white" />
-                      ))}
-                      <span className="font-bold text-slate-900 text-xs">.</span>
-                      {[0, 1, 2, 3].map((i) => (
-                        <span key={`gy${i}`} className="inline-block w-4 h-4.5 border border-slate-900 bg-white" />
-                      ))}
+                    <div className="border-b border-slate-500 min-h-[16px] font-mono text-[8.8pt] font-semibold text-slate-900">
+                      {renderInlineInput(
+                        candidateDetails.birthDate,
+                        (v) => updateCandidateDetails({ birthDate: v }),
+                        'cand_birthDate',
+                        { placeholder: 'TT.MM.JJJJ', labelHint: 'Geburtsdatum' }
+                      )}
                     </div>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 divide-x divide-slate-200">
                   <div className="px-3 py-2">
-                    <div className="text-[7.5pt] font-bold text-slate-700 mb-2">
+                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1">
                       Prüfungszentrum / Prüfungsdatum:
                     </div>
-                    <div className="border-b border-slate-500 h-3.5" />
+                    <div className="border-b border-slate-500 min-h-[16px] text-[8.8pt] font-semibold text-slate-900">
+                      {renderInlineInput(
+                        [candidateDetails.examCenter, candidateDetails.examDate].filter(Boolean).join(' · '),
+                        (v) => updateCandidateDetails({ examCenter: v }),
+                        'cand_center',
+                        { placeholder: ' ', labelHint: 'Prüfungszentrum' }
+                      )}
+                    </div>
                   </div>
                   <div className="px-3 py-2">
-                    <div className="text-[7.5pt] font-bold text-slate-700 mb-2">
+                    <div className="text-[7.5pt] font-bold text-slate-700 mb-1">
                       Unterschrift Teilnehmer/-in:
                     </div>
-                    <div className="border-b border-slate-500 h-3.5" />
+                    <div className="border-b border-slate-500 h-4" />
                   </div>
                 </div>
               </div>
@@ -477,7 +497,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 </div>
                 <ul className="p-2.5 pl-6 text-[8.2pt] leading-snug text-slate-800 space-y-1 list-disc m-0">
                   <li>
-                    <strong>Prüfungsablauf (A1):</strong> Teil 1 (Sich vorstellen &amp; Buchstabieren), Teil 2 (Informationen erfragen &amp; geben) und Teil 3 (Bitten formulieren &amp; reagieren).
+                    <strong>Prüfungsablauf (ÖSD A1):</strong> Aufgabe 1 (Sich vorstellen — 4 Themen aus 6 wählen), Aufgabe 2 (Situationen beschreiben — 1 aus 3 Bildern), Aufgabe 3 (Miteinander sprechen — Alltagssituation).
                   </li>
                   <li>
                     <strong>Vortragsweise:</strong> Sprechen Sie direkt, freundlich und in einfachen, klaren A1-Sätzen mit Ihrem Partner / Ihrer Partnerin.
@@ -536,265 +556,474 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
               <span className="font-bold text-slate-700">Seite 1 &bull; Titelblatt</span>
             </div>
           </article>
+          )}
 
           {/* ======================================================= */}
-          {/* A4 PAGE: SPRECHEN (Speaking - Official Goethe/ÖSD A1)   */}
+          {/* A4 PAGES 2–4: SPRECHEN AUFGABE 1, 2, 3 (1 A4 PER TASK)  */}
           {/* ======================================================= */}
-          {(activeModuleFilter === 'ALL' || activeModuleFilter === 'SPRECHEN') && (
+          {(activeModuleFilter === 'ALL' || activeModuleFilter === 'OSD_SPRECHEN') && (
+            <>
+              {/* A4 PAGE: AUFGABE 1 */}
+              {exam.sprechenTeile[0] && (
+                <article
+                  id="a4-page-sprechen-1"
+                  className="a4-sheet relative w-[210mm] h-[297mm] overflow-hidden box-border bg-white text-slate-900 p-[14mm] shadow-2xl border border-slate-300 print:shadow-none print:border-none mx-auto select-text font-sans flex flex-col justify-between"
+                  style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+                >
+                  <div>
+                    <span aria-hidden="true" className="absolute top-3 left-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute top-3 right-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute bottom-3 left-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute bottom-3 right-3 h-2.5 w-2.5 bg-slate-900" />
+
+                    {/* 3-Column ÖSD Institutional Masthead */}
+                    <div className="flex items-center justify-between gap-4 pb-2 border-b-[1.5px] border-slate-900">
+                      <div className="shrink-0">
+                        <div className="text-[19pt] font-black leading-none tracking-tight text-[#0B4F8A]">
+                          ösd
+                        </div>
+                        <div className="text-[7.5pt] text-slate-500 mt-0.5 tabular-nums">
+                          {SPRECHEN_TIMING.osdCode}
+                        </div>
+                      </div>
+                      <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
+                        ÖSD Zertifikat A1 &middot; ÖSD SPRECHEN EXAMS
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[10.5pt] font-black text-slate-900 leading-tight">
+                          ÖSD ZERTIFIKAT A1
+                        </div>
+                        <div className="text-[7.5pt] font-bold text-teal-600 tracking-wider">
+                          ZERTIFIZIERT &middot; CEFR A1
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-1.5 mb-3 text-[8.2pt] font-bold uppercase tracking-wider text-slate-600">
+                      MODUL SPRECHEN &middot; AUFGABE 1 &middot;{' '}
+                      {renderInlineInput(
+                        exam.serialNumber,
+                        (v) => updateExamMeta('serialNumber', v),
+                        'meta_serial_SPRECHEN',
+                        { labelHint: 'Seriennummer' }
+                      )}
+                    </div>
+
+                    {/* Official Gray Pill Bar + Mouth Icon */}
+                    <div className="mb-4">
+                      <div className="flex items-center pb-1.5">
+                        <div className="relative flex h-8 min-w-[250px] items-center rounded border border-slate-400 bg-slate-200/80 px-2">
+                          <div className="flex h-9 w-12 -my-1 items-center justify-center rounded-full border border-slate-500 bg-white shadow-xs">
+                            <img
+                              src="/assets/osd/sprechen_icon.png"
+                              alt="Sprechen"
+                              className="h-6 w-auto object-contain"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <div className="text-[14pt] font-extrabold tracking-tight text-slate-950">
+                          Sprechen
+                        </div>
+                        <div className="text-[9pt] font-bold text-slate-800 tabular-nums">
+                          insgesamt ca. 10 Minuten, max. 25 Punkte
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* AUFGABE 1: ÜBER ETWAS SPRECHEN (SICH VORSTELLEN) */}
+                    <section>
+                      <div className="flex items-center justify-between border-[1.5px] border-solid border-slate-700 bg-slate-100/85 px-3 py-1.5">
+                        <span className="text-[9.5pt] font-bold text-slate-950">
+                          {renderInlineInput(
+                            exam.sprechenTeile[0].title,
+                            (v) => updateSprechenTeil(0, 'title', v),
+                            'sprechen_t1_title',
+                            { className: 'font-bold text-slate-950' }
+                          )}
+                        </span>
+                      </div>
+                      <div className="pt-3">
+                        <div className="text-[9.5pt] text-slate-800 mb-3 leading-relaxed">
+                          {renderInlineInput(
+                            exam.sprechenTeile[0].instruction,
+                            (v) => updateSprechenTeil(0, 'instruction', v),
+                            'sprechen_t1_instruction',
+                            { asTextArea: true, rows: 2 }
+                          )}
+                        </div>
+
+                        {exam.sprechenTeile[0].images?.[0] && (
+                          <div className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm mb-3">
+                            <img
+                              src={exam.sprechenTeile[0].images[0].imageUrl}
+                              alt={exam.sprechenTeile[0].images[0].label}
+                              className="w-full max-h-[115mm] object-contain mx-auto rounded-lg"
+                            />
+                          </div>
+                        )}
+
+                        {exam.sprechenTeile[0].bulletPoints && exam.sprechenTeile[0].bulletPoints.length > 0 && (
+                          <ul className="space-y-1 list-disc pl-6 text-[9.2pt] text-slate-900">
+                            {exam.sprechenTeile[0].bulletPoints.map((bp, bpIdx) => (
+                              <li key={bpIdx}>{bp}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-300 flex justify-between text-[8pt] text-slate-500">
+                    <span>
+                      {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                    </span>
+                    <span className="italic">Aufgabe 1 &middot; Aufgabenbogen</span>
+                    <span className="font-bold text-slate-700">
+                      Seite {activeModuleFilter === 'ALL' ? '2 von 4' : '1 von 3'} &bull; ÖSD Zertifikat A1
+                    </span>
+                  </div>
+                </article>
+              )}
+
+              {/* A4 PAGE: AUFGABE 2 */}
+              {exam.sprechenTeile[1] && (
+                <article
+                  id="a4-page-sprechen-2"
+                  className="a4-sheet relative w-[210mm] h-[297mm] overflow-hidden box-border bg-white text-slate-900 p-[14mm] shadow-2xl border border-slate-300 print:shadow-none print:border-none mx-auto select-text font-sans flex flex-col justify-between"
+                  style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+                >
+                  <div>
+                    <span aria-hidden="true" className="absolute top-3 left-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute top-3 right-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute bottom-3 left-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute bottom-3 right-3 h-2.5 w-2.5 bg-slate-900" />
+
+                    {/* 3-Column ÖSD Institutional Masthead */}
+                    <div className="flex items-center justify-between gap-4 pb-2 border-b-[1.5px] border-slate-900 mb-3">
+                      <div className="shrink-0">
+                        <div className="text-[19pt] font-black leading-none tracking-tight text-[#0B4F8A]">
+                          ösd
+                        </div>
+                        <div className="text-[7.5pt] text-slate-500 mt-0.5 tabular-nums">
+                          {SPRECHEN_TIMING.osdCode}
+                        </div>
+                      </div>
+                      <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
+                        AUFGABE 2 &middot; {exam.serialNumber}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[10.5pt] font-black text-slate-900 leading-tight">
+                          ÖSD ZERTIFIKAT A1
+                        </div>
+                        <div className="text-[7.5pt] font-bold text-teal-600 tracking-wider">
+                          ZERTIFIZIERT &middot; CEFR A1
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* AUFGABE 2: ÜBER ETWAS SPRECHEN (SITUATIONEN BESCHREIBEN) */}
+                    <section>
+                      <div className="flex items-center justify-between border-[1.5px] border-solid border-slate-700 bg-slate-100/85 px-3 py-1.5">
+                        <span className="text-[9.5pt] font-bold text-slate-950">
+                          {renderInlineInput(
+                            exam.sprechenTeile[1].title,
+                            (v) => updateSprechenTeil(1, 'title', v),
+                            'sprechen_t2_title',
+                            { className: 'font-bold text-slate-950' }
+                          )}
+                        </span>
+                        <span className="text-[8.5pt] font-medium text-slate-600 tabular-nums">
+                          insgesamt 25 Punkte
+                        </span>
+                      </div>
+                      <div className="pt-3">
+                        <div className="text-[9.2pt] text-slate-800 mb-2 leading-relaxed">
+                          {renderInlineInput(
+                            exam.sprechenTeile[1].instruction,
+                            (v) => updateSprechenTeil(1, 'instruction', v),
+                            'sprechen_t2_instr',
+                            { asTextArea: true, rows: 2 }
+                          )}
+                        </div>
+                        <ul className="space-y-0.5 list-disc pl-6 mb-4 text-[9pt] text-slate-900">
+                          {exam.sprechenTeile[1].bulletPoints.map((bp, bpIdx) => (
+                            <li key={bpIdx}>{bp}</li>
+                          ))}
+                        </ul>
+
+                        {/* PDF Page 11 2+1 Grid with Square Dark-Gray Corner Tabs & Rectangular 4:3 Photos */}
+                        {exam.sprechenTeile[1].images && exam.sprechenTeile[1].images.length > 0 && (
+                          <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+                            {exam.sprechenTeile[1].images.map((pic, pIdx) => (
+                              <div key={pic.id}>
+                                <div className="inline-flex h-5.5 w-5.5 items-center justify-center bg-neutral-600 text-white text-[8.5pt] font-bold">
+                                  {pic.number || pIdx + 1}
+                                </div>
+                                <div className="aspect-[4/3] w-full overflow-hidden rounded-xl border border-slate-400/80 bg-white shadow-sm">
+                                  <img
+                                    src={pic.imageUrl}
+                                    alt={`Bild ${pic.number || pIdx + 1}`}
+                                    className="h-full w-full object-contain"
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-300 flex justify-between text-[8pt] text-slate-500">
+                    <span>
+                      {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                    </span>
+                    <span className="italic">Aufgabe 2 &middot; Aufgabenbogen</span>
+                    <span className="font-bold text-slate-700">
+                      Seite {activeModuleFilter === 'ALL' ? '3 von 4' : '2 von 3'} &bull; ÖSD Zertifikat A1
+                    </span>
+                  </div>
+                </article>
+              )}
+
+              {/* A4 PAGE: AUFGABE 3 */}
+              {exam.sprechenTeile[2] && (
+                <article
+                  id="a4-page-sprechen-3"
+                  className="a4-sheet relative w-[210mm] h-[297mm] overflow-hidden box-border bg-white text-slate-900 p-[14mm] shadow-2xl border border-slate-300 print:shadow-none print:border-none mx-auto select-text font-sans flex flex-col justify-between"
+                  style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+                >
+                  <div>
+                    <span aria-hidden="true" className="absolute top-3 left-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute top-3 right-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute bottom-3 left-3 h-2.5 w-2.5 bg-slate-900" />
+                    <span aria-hidden="true" className="absolute bottom-3 right-3 h-2.5 w-2.5 bg-slate-900" />
+
+                    {/* 3-Column ÖSD Institutional Masthead */}
+                    <div className="flex items-center justify-between gap-4 pb-2 border-b-[1.5px] border-slate-900 mb-3">
+                      <div className="shrink-0">
+                        <div className="text-[19pt] font-black leading-none tracking-tight text-[#0B4F8A]">
+                          ösd
+                        </div>
+                        <div className="text-[7.5pt] text-slate-500 mt-0.5 tabular-nums">
+                          {SPRECHEN_TIMING.osdCode}
+                        </div>
+                      </div>
+                      <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
+                        AUFGABE 3 &middot; {exam.serialNumber}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[10.5pt] font-black text-slate-900 leading-tight">
+                          ÖSD ZERTIFIKAT A1
+                        </div>
+                        <div className="text-[7.5pt] font-bold text-teal-600 tracking-wider">
+                          ZERTIFIZIERT &middot; CEFR A1
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* AUFGABE 3: MITEINANDER SPRECHEN (IN ALLTAGSSITUATIONEN SPRECHEN) */}
+                    <section>
+                      <div className="flex items-center justify-between border-[1.5px] border-solid border-slate-700 bg-slate-100/85 px-3 py-1.5">
+                        <span className="text-[9.5pt] font-bold text-slate-950">
+                          {renderInlineInput(
+                            exam.sprechenTeile[2].title,
+                            (v) => updateSprechenTeil(2, 'title', v),
+                            'sprechen_t3_title',
+                            { className: 'font-bold text-slate-950' }
+                          )}
+                        </span>
+                        <span className="text-[8.5pt] font-medium text-slate-600 tabular-nums">
+                          insgesamt 25 Punkte
+                        </span>
+                      </div>
+                      <div className="pt-3">
+                        <div className="text-[9.5pt] text-slate-800 mb-3 leading-relaxed">
+                          {renderInlineInput(
+                            exam.sprechenTeile[2].instruction,
+                            (v) => updateSprechenTeil(2, 'instruction', v),
+                            'sprechen_t3_instr',
+                            { asTextArea: true, rows: 2 }
+                          )}
+                        </div>
+
+                        {exam.sprechenTeile[2].images?.[0] && (
+                          <div className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm mb-3">
+                            <img
+                              src={exam.sprechenTeile[2].images[0].imageUrl}
+                              alt="Aufgabe 3 Bild"
+                              className="w-full max-h-[125mm] object-contain mx-auto rounded-lg"
+                            />
+                          </div>
+                        )}
+
+                        {exam.sprechenTeile[2].bulletPoints && exam.sprechenTeile[2].bulletPoints.length > 0 && (
+                          <ul className="space-y-1 list-disc pl-6 text-[9.2pt] text-slate-900">
+                            {exam.sprechenTeile[2].bulletPoints.map((bp, bpIdx) => (
+                              <li key={bpIdx}>{bp}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-300 flex justify-between text-[8pt] text-slate-500">
+                    <span>
+                      {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                    </span>
+                    <span className="italic">Aufgabe 3 &middot; Aufgabenbogen (ohne Lösungen)</span>
+                    <span className="font-bold text-slate-700">
+                      Seite {activeModuleFilter === 'ALL' ? '4 von 4' : '3 von 3'} &bull; ÖSD Zertifikat A1
+                    </span>
+                  </div>
+                </article>
+              )}
+            </>
+          )}
+
+          {/* ======================================================= */}
+          {/* A4 PAGE (SEPARATED): ANTWORTEN & BEWERTUNG              */}
+          {/* ======================================================= */}
+          {activeModuleFilter === 'ANSWERS' && (
             <article
-              id="a4-page-sprechen"
+              id="a4-page-sprechen-answers"
               className="relative w-[210mm] min-h-[297mm] bg-white text-slate-900 p-[18mm] shadow-2xl border border-slate-300 print:shadow-none print:border-none mx-auto select-text font-sans"
               style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
             >
-              {/* 4 Corner Optical Registration Squares */}
               <span aria-hidden="true" className="absolute top-3 left-3 h-2.5 w-2.5 bg-slate-900" />
               <span aria-hidden="true" className="absolute top-3 right-3 h-2.5 w-2.5 bg-slate-900" />
               <span aria-hidden="true" className="absolute bottom-3 left-3 h-2.5 w-2.5 bg-slate-900" />
               <span aria-hidden="true" className="absolute bottom-3 right-3 h-2.5 w-2.5 bg-slate-900" />
 
-              {/* 3-Column ÖSD / Goethe Institutional Masthead */}
-              <div className="flex items-center justify-between gap-4 pb-2 border-b-[1.5px] border-slate-900">
+              <div className="flex items-center justify-between gap-4 pb-2 border-b-[1.5px] border-slate-900 mb-3">
                 <div className="shrink-0">
-                  <div className="text-[19pt] font-black leading-none tracking-tight text-[#0B4F8A]">
+                  <div className="text-[18pt] font-black leading-none tracking-tight text-[#0B4F8A]">
                     ösd
                   </div>
-                  <div className="text-[7.5pt] text-slate-500 mt-0.5 tabular-nums">
+                  <div className="text-[7.2pt] text-slate-500 mt-0.5 tabular-nums">
                     {SPRECHEN_TIMING.osdCode}
                   </div>
                 </div>
                 <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
-                  {isOsd
-                    ? 'ÖSD Zertifikat A1 · ÖSD SPRECHEN EXAMS'
-                    : 'Goethe-Zertifikat A1 / ÖSD A1 · Modul Sprechen'}
+                  Musterlösungen &amp; Bewertung (Getrennt)
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="text-[10.5pt] font-black text-slate-900 leading-tight">
-                    GOETHE-INSTITUT
+                  <div className="text-[10pt] font-black text-slate-900 leading-tight">
+                    ÖSD ZERTIFIKAT A1
                   </div>
-                  <div className="text-[7.5pt] font-bold text-teal-600 tracking-wider">
-                    ZERTIFIZIERT &middot; CEFR A1
+                  <div className="text-[7.2pt] font-bold text-teal-600 tracking-wider">
+                    LÖSUNGSSCHLÜSSEL
                   </div>
                 </div>
-              </div>
-
-              <div className="pt-1.5 mb-3.5 text-[8.2pt] font-bold uppercase tracking-wider text-slate-600">
-                MODUL SPRECHEN &middot; TEIL 1&ndash;3 &middot;{' '}
-                {renderInlineInput(
-                  exam.serialNumber,
-                  (v) => updateExamMeta('serialNumber', v),
-                  'meta_serial_SPRECHEN',
-                  { labelHint: 'Seriennummer' }
-                )}
               </div>
 
               <div className="space-y-5">
-                {/* TEIL 1 */}
-                {exam.sprechenTeile[0] && (
-                  <section className="border-[1.5px] border-slate-900 bg-white">
-                    <div className="bg-slate-900 text-white px-3.5 py-1.5 flex items-center justify-between text-[9pt] font-bold tracking-wide">
-                      <span>
-                        {renderInlineInput(
-                          exam.sprechenTeile[0].title,
-                          (v) => updateSprechenTeil(0, 'title', v),
-                          'sprechen_t1_title',
-                          { className: 'text-white font-bold' }
-                        )}
-                      </span>
-                      <span className="text-slate-300 text-[8.5pt] font-normal">
-                        Gesprächszeit: ca. 4 Min. &middot; max. 30 Punkte
-                      </span>
-                    </div>
-                    <div className="p-3.5">
-                      <div className="text-[8.5pt] font-bold uppercase tracking-wide text-slate-900 mb-1">
-                        SITUATION &amp; KONTEXT:
-                      </div>
-                      <div className="text-[9.5pt] text-slate-800 mb-3">
-                        {renderInlineInput(
-                          exam.sprechenTeile[0].promptContent,
-                          (v) => updateSprechenTeil(0, 'promptContent', v),
-                          'sprechen_t1_prompt',
-                          { asTextArea: true, rows: 2 }
-                        )}
-                      </div>
-                      <div className="text-[8.5pt] font-bold uppercase tracking-wide text-slate-900 mb-2">
-                        PLANUNGSPUNKTE (LEITPUNKTE) &ndash; Alle Punkte gemeinsam besprechen:
-                      </div>
-                      <ul className="space-y-1.5 list-none p-0 m-0">
-                        {exam.sprechenTeile[0].bulletPoints.map((bp, bpIdx) => (
-                          <li key={bpIdx} className="flex items-start gap-2.5 text-[9.5pt] font-bold text-slate-900">
-                            <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-slate-900 text-[8pt] font-bold text-white mt-0.5">
-                              {bpIdx + 1}
-                            </span>
-                            <span className="flex-1">
-                              {renderInlineInput(
-                                bp,
-                                (newBp) => {
-                                  const nextBp = [...exam.sprechenTeile[0].bulletPoints];
-                                  nextBp[bpIdx] = newBp;
-                                  updateSprechenTeil(0, 'bulletPoints', nextBp);
-                                },
-                                `sprechen_t1_bp_${bpIdx}`
-                              )}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      <div className="mt-3 pt-2 border-t border-slate-200 text-[8.5pt] italic text-slate-600">
-                        Hinweis: {exam.sprechenTeile[0].instruction}
-                      </div>
-                    </div>
-                  </section>
-                )}
+                {exam.sprechenTeile.map((teil, idx) => {
+                  const isMultiImage = Boolean(teil.images && teil.images.length > 1);
+                  const pairedBlocks =
+                    isMultiImage && teil.images
+                      ? splitAnswerBlocksByPictures(teil.sampleDialogueOrSpeech, teil.images)
+                      : [];
 
-                {/* VORBEREITUNGSNOTIZEN TEIL 1 */}
-                {exam.sprechenTeile[0] && (
-                  <div>
-                    <div className="text-[8.5pt] font-bold uppercase tracking-wide text-slate-900 mb-1.5">
-                      VORBEREITUNGSNOTIZEN TEIL 1 (15 Min. Vorbereitungszeit &ndash; Stichpunkte):
-                    </div>
-                    <div className="border-[1.5px] border-slate-900 bg-white">
-                      {Array.from({ length: 14 }).map((_, rIdx) => (
-                        <div
-                          key={rIdx}
-                          className="flex items-center border-b border-slate-300 last:border-b-0 h-8"
-                        >
-                          <span className="w-7 text-center text-[8pt] font-bold text-slate-400 border-r border-slate-300 h-full flex items-center justify-center tabular-nums">
-                            {rIdx + 1}
-                          </span>
-                          <div className="flex-1 h-full" />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* TEIL 2: EIN THEMA PRÄSENTIEREN (5 FOLIEN) */}
-                {exam.sprechenTeile[1] && (
-                  <section className="border-[1.5px] border-slate-900 bg-white">
-                    <div className="bg-slate-900 text-white px-3.5 py-1.5 flex items-center justify-between text-[9pt] font-bold tracking-wide">
-                      <span>
-                        {renderInlineInput(
-                          exam.sprechenTeile[1].title,
-                          (v) => updateSprechenTeil(1, 'title', v),
-                          'sprechen_t2_title',
-                          { className: 'text-white font-bold' }
-                        )}
-                      </span>
-                      <span className="text-slate-300 text-[8.5pt] font-normal">
-                        Gesprächszeit: ca. 5 Min. &middot; max. 35 Punkte
-                      </span>
-                    </div>
-                    <div className="p-3.5">
-                      <div className="border border-slate-300 bg-slate-50 p-3 mb-3">
-                        <div className="text-[8.5pt] font-bold uppercase tracking-wide text-slate-900 mb-1">
-                          THEMENWAHL (Wählen Sie Thema A oder Thema B):
-                        </div>
-                        <div className="text-[9.5pt] text-slate-900 mb-1.5 space-y-0.5">
-                          <div>
-                            <strong>
-                              &#x25A1; Thema A: {getTeil2TopicLabel(exam.sprechenTeile[1], exam.theme)}
-                            </strong>
-                          </div>
-                          <div>&#x25A1; Thema B: Alltag &amp; Gesellschaft (Alternativthema)</div>
-                        </div>
-                        <div className="text-[8.8pt] italic text-slate-700">
-                          {renderInlineInput(
-                            exam.sprechenTeile[1].promptContent,
-                            (v) => updateSprechenTeil(1, 'promptContent', v),
-                            'sprechen_t2_prompt',
-                            { asTextArea: true, rows: 2 }
-                          )}
-                        </div>
+                  return (
+                    <section key={teil.teilNumber} className="border border-slate-300 rounded-xl p-3.5 bg-white">
+                      <div className="flex items-center justify-between border-[1.5px] border-solid border-slate-700 bg-slate-100/85 px-3 py-1.5 mb-3">
+                        <span className="text-[9.2pt] font-bold text-slate-950">{teil.title}</span>
+                        <span className="text-[8pt] font-medium text-slate-600">Musterlösung · max. 25 P.</span>
                       </div>
 
-                      <div className="text-[8.5pt] font-bold uppercase tracking-wide text-slate-900 mb-2">
-                        STRUKTUR DER PRÄSENTATION (5 FOLIEN):
-                      </div>
-                      <div className="space-y-2">
-                        {SPRECHEN_FOLIEN.map((folie) => (
-                          <div
-                            key={folie.folieNumber}
-                            className="border border-slate-900 bg-white"
-                          >
-                            <div className="bg-slate-100 border-b border-slate-300 px-2.5 py-1 flex items-center gap-2 text-[9pt] font-bold text-slate-900">
-                              <span className="inline-flex h-[17px] w-[17px] items-center justify-center rounded-full bg-slate-900 text-[8pt] font-bold text-white">
-                                {folie.folieNumber}
-                              </span>
-                              <span>{folie.title}</span>
-                            </div>
-                            <div className="px-3 py-2">
-                              <p className="text-[8.2pt] italic text-slate-600 m-0 mb-1.5">
-                                {folie.cue}
-                              </p>
-                              <div className="border-b border-dashed border-slate-300 text-[8pt] text-slate-400 h-6 flex items-end pb-0.5">
-                                Notizen:
+                      {isMultiImage && teil.images ? (
+                        <div className="space-y-3">
+                          {teil.images.map((pic, pIdx) => {
+                            const picNum = pic.number || pIdx + 1;
+                            const blockText = pairedBlocks[pIdx] || '';
+                            return (
+                              <div
+                                key={pic.id}
+                                className="grid grid-cols-12 gap-3 items-start rounded-lg border border-slate-200 bg-slate-50/60 p-2.5"
+                              >
+                                <div className="col-span-4">
+                                  <div className="inline-flex h-5 w-5 items-center justify-center bg-neutral-600 text-white text-[8pt] font-bold">
+                                    {picNum}
+                                  </div>
+                                  <div className="aspect-[4/3] w-full overflow-hidden rounded-lg border border-slate-300 bg-white">
+                                    <img
+                                      src={pic.imageUrl}
+                                      alt={`Bild ${picNum}`}
+                                      className="h-full w-full object-contain"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="col-span-8 text-[8.3pt] text-slate-800 leading-relaxed">
+                                  {renderInlineInput(
+                                    blockText,
+                                    (nextVal) =>
+                                      updateSprechenTeil(
+                                        idx,
+                                        'sampleDialogueOrSpeech',
+                                        updateAnswerBlockForPicture(
+                                          teil.sampleDialogueOrSpeech,
+                                          teil.images!,
+                                          pIdx,
+                                          nextVal
+                                        )
+                                      ),
+                                    `sprechen_sample_${teil.teilNumber}_pic_${picNum}`,
+                                    { asTextArea: true, rows: 6, labelHint: `Bild ${picNum} bearbeiten` }
+                                  )}
+                                </div>
                               </div>
-                              <div className="border-b border-dashed border-slate-300 h-7" />
-                              <div className="border-b border-dashed border-slate-300 h-7" />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {/* TEIL 3: ÜBER EIN THEMA SPRECHEN */}
-                {exam.sprechenTeile[2] && (
-                  <section className="border-[1.5px] border-slate-900 bg-white">
-                    <div className="bg-slate-900 text-white px-3.5 py-1.5 flex items-center justify-between text-[9pt] font-bold tracking-wide">
-                      <span>
-                        {renderInlineInput(
-                          exam.sprechenTeile[2].title,
-                          (v) => updateSprechenTeil(2, 'title', v),
-                          'sprechen_t3_title',
-                          { className: 'text-white font-bold' }
-                        )}
-                      </span>
-                      <span className="text-slate-300 text-[8.5pt] font-normal">
-                        Gesprächszeit: ca. 6 Min. &middot; max. 35 Punkte
-                      </span>
-                    </div>
-                    <div className="p-3.5">
-                      <div className="border border-slate-300 bg-slate-50 p-3 mb-3">
-                        <div className="text-[8.5pt] font-bold text-slate-700 mb-0.5">
-                          Partner-Interaktion: Rückmeldung geben &amp; Anschlussfrage stellen
+                            );
+                          })}
                         </div>
-                        <div className="text-[9.5pt] text-slate-900">
+                      ) : (
+                        <div className="text-[8.5pt] text-slate-800 leading-relaxed">
                           {renderInlineInput(
-                            exam.sprechenTeile[2].promptContent,
-                            (v) => updateSprechenTeil(2, 'promptContent', v),
-                            'sprechen_t3_prompt',
-                            { asTextArea: true, rows: 2 }
+                            teil.sampleDialogueOrSpeech,
+                            (v) => updateSprechenTeil(idx, 'sampleDialogueOrSpeech', v),
+                            `sprechen_sample_${teil.teilNumber}`,
+                            { asTextArea: true, rows: teil.teilNumber === 1 ? 6 : 10, labelHint: 'Musterantwort bearbeiten' }
                           )}
                         </div>
-                      </div>
-                      <div className="border-[1.5px] border-slate-900 bg-white text-[8.5pt]">
-                        <div className="bg-slate-100 border-b border-slate-300 px-3 py-1.5 font-bold text-[8pt] uppercase tracking-wide text-slate-700">
-                          Notizen für Rückmeldung &amp; Anschlussfragen (Teil 3):
-                        </div>
-                        {Array.from({ length: 8 }).map((_, rIdx) => (
-                          <div
-                            key={rIdx}
-                            className="flex items-center border-b border-slate-300 last:border-b-0 h-8"
-                          >
-                            <span className="w-7 text-center text-[8pt] font-bold text-slate-400 border-r border-slate-300 h-full flex items-center justify-center tabular-nums">
-                              {rIdx + 1}
-                            </span>
-                            <div className="flex-1 h-full" />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </section>
-                )}
+                      )}
 
-                {/* OFFICIAL EXAMINER RUBRIC BOX */}
-                <section className="border-[1.5px] border-slate-900 bg-white">
-                  <div className="bg-slate-900 text-white px-3.5 py-1.5 text-[8.8pt] font-bold tracking-wide">
-                    BEWERTUNG SPRECHEN &middot; NUR FÜR DIE PRÜFUNGSKOMMISSION (OFFICIAL USE ONLY):
+                      {teil.usefulPhrases && teil.usefulPhrases.length > 0 && (
+                        <div className="mt-3 border-t border-slate-200 pt-2.5">
+                          <div className="mb-1.5 text-[7.5pt] font-bold uppercase tracking-wider text-slate-600">
+                            Nützliche Redemittel / Useful Phrases:
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {teil.usefulPhrases.map((phrase, pIdx) => (
+                              <div
+                                key={pIdx}
+                                className="rounded border border-slate-200 bg-slate-50/70 px-2 py-1.5"
+                              >
+                                <div className="text-[8pt] font-semibold text-slate-900 leading-snug">
+                                  {phrase}
+                                </div>
+                                {teil.usefulPhrasesEn?.[pIdx] && (
+                                  <div className="mt-0.5 border-l-2 border-slate-300 pl-1.5 text-[7.3pt] italic text-slate-600 leading-snug">
+                                    {teil.usefulPhrasesEn[pIdx]}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+
+                {/* OFFICIAL EXAMINER RUBRIC BOX (Strictly in separated Answers & Evaluation section) */}
+                <section className="border border-slate-400 rounded-xl bg-white overflow-hidden">
+                  <div className="border-b-[1.5px] border-solid border-slate-700 bg-slate-100 px-3.5 py-2 text-[8.8pt] font-bold text-slate-950">
+                    BEWERTUNG SPRECHEN &middot; NUR FÜR DIE PRÜFUNGSKOMMISSION (75 PUNKTE):
                   </div>
-                  <div className="p-3 text-[8.5pt] text-slate-800 space-y-1">
+                  <div className="p-3.5 text-[8.5pt] text-slate-800 space-y-1">
                     {SPRECHEN_RUBRIC_ROWS.map((row, idx) => (
                       <div key={idx} className="flex items-center justify-between gap-2">
                         <div>
@@ -807,7 +1036,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                       </div>
                     ))}
                     <div className="border-t border-slate-300 pt-2 mt-2 font-bold text-slate-900 font-mono text-[8.5pt]">
-                      GESAMTERGEBNIS: [ &nbsp; &nbsp; / 100 Punkte] &nbsp;&nbsp; STATUS: [ &nbsp; ] BESTANDEN (ab 60 P.) &nbsp; [ &nbsp; ] NICHT BESTANDEN
+                      GESAMTERGEBNIS: [ &nbsp; &nbsp; / 75 Punkte] &nbsp;&nbsp; STATUS: [ &nbsp; ] BESTANDEN (ab 45 P.) &nbsp; [ &nbsp; ] NICHT BESTANDEN
                     </div>
                     <div className="pt-1 text-[8pt] text-slate-600">
                       Prüfer/-in 1: _________________________ &nbsp;&nbsp; Prüfer/-in 2: _________________________ &nbsp;&nbsp; Datum: ____________
@@ -820,10 +1049,8 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 <span>
                   {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
                 </span>
-                <span className="italic">Ende des Moduls Sprechen</span>
-                <span className="font-bold text-slate-700">
-                  Seite {activeModuleFilter === 'ALL' ? 2 : 1} &bull; ÖSD / Goethe A1
-                </span>
+                <span className="italic">Getrennter Lösungs- &amp; Bewertungsbogen</span>
+                <span className="font-bold text-slate-700">Lösungen &bull; ÖSD Zertifikat A1</span>
               </div>
             </article>
           )}

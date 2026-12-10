@@ -1,7 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   FileText,
   Loader2,
@@ -10,16 +14,23 @@ import {
   Printer,
   RotateCcw,
   Send,
-  Square,
-  Volume2,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { DownloadExamDialog } from '../components/DownloadExamDialog';
+import {
+  OsdAnswerSectionCard,
+  OsdQuestionPaperHeader,
+  OsdQuestionTaskBody,
+} from '../components/OsdExamPaperView';
 import { useExam } from '../context/ExamContext';
 import { AppStrings } from '../data/appStrings';
-import { SPRECHEN_TIMING } from '../data/sprechenSpec';
+import {
+  SPRECHEN_OVERVIEW_ROWS,
+  SPRECHEN_RUBRIC_ROWS,
+  SPRECHEN_TIMING,
+} from '../data/sprechenSpec';
 import { ExportScope } from '../types/exam';
 
 export const ExamRunnerScreen: React.FC = () => {
@@ -43,6 +54,8 @@ export const ExamRunnerScreen: React.FC = () => {
     downloadPdf,
     downloadDocx,
     settings,
+    candidateDetails,
+    updateCandidateDetails,
   } = useExam();
   const lang = settings.appLanguage;
   const [showSubmitModal, setShowSubmitModal] = useState(false);
@@ -51,6 +64,11 @@ export const ExamRunnerScreen: React.FC = () => {
   const [downloadModalScope, setDownloadModalScope] = useState<ExportScope>(selectedModule);
   const [downloadModalTab, setDownloadModalTab] = useState<'OPTIONS' | 'PREVIEW'>('OPTIONS');
   const [examZoom, setExamZoom] = useState<number>(1.0);
+  const [selectedBildNum, setSelectedBildNum] = useState<number>(1);
+  const [showEnglishHelper, setShowEnglishHelper] = useState<boolean>(false);
+  const [showAnswerEn, setShowAnswerEn] = useState<boolean>(false);
+  const [activeSheetMode, setActiveSheetMode] = useState<'QUESTIONS' | 'ANSWERS'>('QUESTIONS');
+  const [showCandidatePanel, setShowCandidatePanel] = useState<boolean>(true);
 
   // Time format MM:SS
   const timerFormatted = useMemo(() => {
@@ -71,9 +89,6 @@ export const ExamRunnerScreen: React.FC = () => {
     setShowDownloadModal(true);
   };
 
-  const moduleTitleLabel =
-    selectedModule === 'OSD_SPRECHEN' ? 'ÖSD SPRECHEN EXAMS' : 'Modul Sprechen';
-
   const teil =
     selectedExam.sprechenTeile[currentPartIndex] || selectedExam.sprechenTeile[0];
 
@@ -81,6 +96,10 @@ export const ExamRunnerScreen: React.FC = () => {
     ? `sprechen_${selectedExam.serialNumber}_t${teil.teilNumber}`
     : 'sprechen_track';
   const isPlayingThis = isAudioPlaying && currentPlayingAudioId === trackId;
+
+  const fullCandidateName = [candidateDetails.firstName, candidateDetails.lastName]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div className="min-h-screen bg-slate-100 pb-28 dark:bg-slate-950 dark:text-slate-100">
@@ -111,7 +130,7 @@ export const ExamRunnerScreen: React.FC = () => {
                   {selectedExam.serialNumber}
                 </span>
                 <span className="rounded bg-blue-950/80 px-1.5 py-0.5 text-[11px] font-semibold">
-                  {selectedModule === 'OSD_SPRECHEN' ? 'ÖSD SPRECHEN' : 'SPRECHEN'}
+                  ÖSD SPRECHEN
                 </span>
               </div>
               <h2 className="line-clamp-1 text-xs font-medium text-blue-200 sm:text-sm">
@@ -220,7 +239,7 @@ export const ExamRunnerScreen: React.FC = () => {
         <div className="flex border-t border-blue-950/60 bg-blue-950 px-4 overflow-x-auto sm:px-6">
           {Array.from({ length: partCount }, (_, i) => {
             const isSelected = currentPartIndex === i;
-            const label = lang === 'en' ? `Part ${i + 1}` : `Teil ${i + 1}`;
+            const label = lang === 'en' ? `Aufgabe ${i + 1}` : `Aufgabe ${i + 1}`;
             return (
               <button
                 key={i}
@@ -238,212 +257,302 @@ export const ExamRunnerScreen: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Runner Content Area with Official ÖSD / Goethe Exam Paper Styling + Zoom */}
+      {/* Main Runner Content Area */}
       <main className="mx-auto max-w-4xl px-4 pt-5 sm:px-6">
         <div
           style={{ zoom: examZoom }}
-          className="transition-[zoom] duration-150 ease-out"
+          className="transition-[zoom] duration-150 ease-out space-y-5"
         >
-          {/* Official Institutional Exam Paper Masthead */}
-          <div className="relative mb-5 overflow-hidden rounded-xl border-[1.5px] border-slate-900 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-            {/* 4 Corner Optical Registration Marks */}
-            <span aria-hidden="true" className="absolute top-2 left-2 h-2 w-2 bg-slate-900 dark:bg-slate-400" />
-            <span aria-hidden="true" className="absolute top-2 right-2 h-2 w-2 bg-slate-900 dark:bg-slate-400" />
-            <span aria-hidden="true" className="absolute bottom-2 left-2 h-2 w-2 bg-slate-900 dark:bg-slate-400" />
-            <span aria-hidden="true" className="absolute bottom-2 right-2 h-2 w-2 bg-slate-900 dark:bg-slate-400" />
+          {/* Candidate Details Box (Teilnehmerdaten) Above Exam Paper */}
+          <section className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setShowCandidatePanel((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:hover:bg-slate-800/70"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white dark:bg-blue-800">
+                  ösd A1
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  {lang === 'en'
+                    ? 'Candidate Details (Teilnehmerdaten)'
+                    : 'Teilnehmerdaten (auf Prüfungsbogen übertragen)'}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Name: {fullCandidateName || '____________________'}
+                </span>
+                {showCandidatePanel ? (
+                  <ChevronUp className="h-4 w-4 text-slate-500" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-500" />
+                )}
+              </div>
+            </button>
 
-            {/* 3-Column ÖSD / Goethe Header Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b-[1.5px] border-slate-900 bg-white px-5 py-3 dark:border-slate-700 dark:bg-slate-950">
-              <div>
-                <div className="text-xl font-black leading-none tracking-tight text-[#0B4F8A] dark:text-sky-400">
-                  ösd
-                </div>
-                <div className="mt-0.5 font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                  {SPRECHEN_TIMING.osdCode}
-                </div>
-              </div>
-              <div className="bg-slate-900 px-4 py-1.5 text-center text-xs font-bold tracking-wide text-white dark:bg-blue-950">
-                Goethe-Zertifikat A1 / ÖSD A1 &middot; {moduleTitleLabel}
-              </div>
-              <div className="text-right">
-                <div className="text-xs font-black tracking-wide text-slate-900 dark:text-white">
-                  GOETHE-INSTITUT
-                </div>
-                <div className="text-[10px] font-bold tracking-wider text-teal-600 dark:text-teal-400">
-                  ZERTIFIZIERT &middot; CEFR A1
-                </div>
-              </div>
-            </div>
-
-            {/* Deep Navy Title Strip */}
-            <div className="bg-slate-900 px-5 py-3 text-white dark:bg-slate-950/90">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            {showCandidatePanel && (
+              <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
                 <div>
-                  <h2 className="text-sm font-extrabold tracking-wide text-white sm:text-base">
-                    {selectedExam.title}
-                  </h2>
-                  <p className="mt-0.5 text-xs font-bold text-amber-400">
-                    <span className="font-mono">{selectedExam.serialNumber}</span> &middot;{' '}
-                    {selectedExam.theme}
-                  </p>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {lang === 'en' ? 'Last Name (Familienname)' : 'Familienname / Nachname'}
+                  </label>
+                  <input
+                    type="text"
+                    value={candidateDetails.lastName}
+                    onChange={(e) => updateCandidateDetails({ lastName: e.target.value })}
+                    placeholder="z. B. Müller"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-hidden dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleOpenDownload(selectedModule, 'PREVIEW')}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-slate-700 transition whitespace-nowrap"
-                >
-                  {lang === 'en' ? 'Open A4 Sheet →' : 'A4 Bogen öffnen →'}
-                </button>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {lang === 'en' ? 'First Name (Vorname)' : 'Vorname(n)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={candidateDetails.firstName}
+                    onChange={(e) => updateCandidateDetails({ firstName: e.target.value })}
+                    placeholder="z. B. Maria"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-hidden dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {lang === 'en' ? 'Candidate ID (Teilnehmernummer)' : 'Teilnehmernummer (ID)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={candidateDetails.candidateId}
+                    onChange={(e) => updateCandidateDetails({ candidateId: e.target.value })}
+                    placeholder="z. B. 16360-001"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-medium text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-hidden dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {lang === 'en' ? 'Date of Birth (Geburtsdatum)' : 'Geburtsdatum (TT.MM.JJJJ)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={candidateDetails.birthDate}
+                    onChange={(e) => updateCandidateDetails({ birthDate: e.target.value })}
+                    placeholder="TT.MM.JJJJ"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-medium text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-hidden dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {lang === 'en' ? 'Exam Center (Prüfungszentrum)' : 'Prüfungszentrum'}
+                  </label>
+                  <input
+                    type="text"
+                    value={candidateDetails.examCenter}
+                    onChange={(e) => updateCandidateDetails({ examCenter: e.target.value })}
+                    placeholder="z. B. ÖSD Prüfungszentrum"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-hidden dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {lang === 'en' ? 'Exam Date (Prüfungsdatum)' : 'Prüfungsdatum'}
+                  </label>
+                  <input
+                    type="text"
+                    value={candidateDetails.examDate}
+                    onChange={(e) => updateCandidateDetails({ examDate: e.target.value })}
+                    placeholder="TT.MM.JJJJ"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-medium text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-hidden dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
               </div>
+            )}
+          </section>
+
+          {/* Strict Separation Bar: Questions vs Answers */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-xs dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveSheetMode('QUESTIONS')}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+                  activeSheetMode === 'QUESTIONS'
+                    ? 'bg-slate-900 text-white shadow-xs dark:bg-blue-700'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'en'
+                    ? 'Question Sheet (Exam Only)'
+                    : 'Aufgabenbogen (Nur Fragen)'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSheetMode('ANSWERS')}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+                  activeSheetMode === 'ANSWERS'
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'en'
+                    ? 'Answers & Rubric (Separate)'
+                    : 'Antworten & Bewertung (Getrennt)'}
+                </span>
+              </button>
             </div>
 
-            {/* 3-Column Timing & Assessment Strip */}
-            <div className="grid grid-cols-3 divide-x divide-slate-300 border-t border-slate-300 bg-slate-50 text-left dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900/60">
-              <div className="px-4 py-2">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  {lang === 'en' ? 'Duration' : 'Prüfungsdauer'}
-                </span>
-                <span className="mt-0.5 block text-xs font-bold text-slate-900 tabular-nums dark:text-white">
-                  {SPRECHEN_TIMING.examDurationLabel}
-                </span>
-              </div>
-              <div className="px-4 py-2">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  {lang === 'en' ? 'Structure' : 'Aufbau'}
-                </span>
-                <span className="mt-0.5 block text-xs font-bold text-slate-900 tabular-nums dark:text-white">
-                  {selectedExam.sprechenTeile.length} Teile (A1)
-                </span>
-              </div>
-              <div className="px-4 py-2">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  {lang === 'en' ? 'Scoring' : 'Bewertung'}
-                </span>
-                <span className="mt-0.5 block text-xs font-bold text-slate-900 tabular-nums dark:text-white">
-                  {SPRECHEN_TIMING.totalPoints} Punkte (ab {SPRECHEN_TIMING.passingPoints} P.)
-                </span>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => handleOpenDownload(selectedModule, 'PREVIEW')}
+              className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {lang === 'en' ? 'Open A4 Sheet →' : 'A4 Bogen öffnen →'}
+            </button>
           </div>
 
-          {/* Module SPRECHEN & ÖSD SPRECHEN */}
-          {teil && (
+          {/* =============================================================== */}
+          {/* MODE 1: PURE PDF-AUTHENTIC QUESTION PAPER (ZERO ANSWERS SHOWN)  */}
+          {/* =============================================================== */}
+          {teil && activeSheetMode === 'QUESTIONS' && (
             <div className="space-y-5">
-              <div className="overflow-hidden rounded-xl border-[1.5px] border-slate-900 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-4 py-2.5 text-white dark:bg-slate-950">
-                  <div className="flex items-center gap-2.5">
-                    <span className="rounded bg-amber-500 px-2 py-0.5 font-mono text-[11px] font-black text-slate-950">
-                      TEIL {teil.teilNumber}
-                    </span>
-                    <h3 className="text-sm font-bold sm:text-base">{teil.title}</h3>
-                  </div>
-                  <span className="text-xs text-slate-300 tabular-nums">
-                    {teil.teilNumber === 1
-                      ? 'ca. 4 Min. · max. 30 P.'
-                      : teil.teilNumber === 2
-                      ? 'ca. 5 Min. · max. 35 P.'
-                      : 'ca. 6 Min. · max. 35 P.'}
+              {/* Crisp White ÖSD Paper Sheet matching PDF Pages 1, 11, 26–28 */}
+              <article className="rounded-xl border border-slate-300 bg-white p-6 sm:p-8 shadow-md dark:border-slate-700 dark:bg-slate-900">
+                <OsdQuestionPaperHeader
+                  rightTopLabel={
+                    teil.teilNumber === 1
+                      ? 'insgesamt ca. 10 Minuten, max. 25 Punkte'
+                      : 'insgesamt ca. 10 Minuten'
+                  }
+                />
+
+                <OsdQuestionTaskBody
+                  teil={teil}
+                  lang={lang}
+                  showEnglish={showEnglishHelper}
+                  onToggleEnglish={() => setShowEnglishHelper((v) => !v)}
+                  selectedBildNum={teil.teilNumber === 2 ? selectedBildNum : undefined}
+                  onSelectBild={teil.teilNumber === 2 ? setSelectedBildNum : undefined}
+                />
+
+                <div className="mt-6 flex items-center justify-between border-t border-slate-200 pt-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <span>
+                    {SPRECHEN_TIMING.osdCode} &middot; {selectedExam.serialNumber}
+                  </span>
+                  <span>
+                    {lang === 'en'
+                      ? `Task ${teil.teilNumber} of ${partCount}`
+                      : `Aufgabe ${teil.teilNumber} von ${partCount}`}
                   </span>
                 </div>
-                <div className="p-4 sm:p-5">
-                  <p className="text-xs italic text-slate-600 dark:text-slate-400">
-                    {teil.instruction}
-                  </p>
-                  <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
-                    <p className="whitespace-pre-line text-xs leading-relaxed text-slate-900 dark:text-slate-200 font-semibold">
-                      {teil.promptContent}
-                    </p>
-                    {teil.bulletPoints.length > 0 && (
-                      <ul className="mt-3 space-y-2 text-xs text-slate-800 dark:text-slate-200">
-                        {teil.bulletPoints.map((bp, i) => (
-                          <li key={i} className="flex items-start gap-2.5 font-medium">
-                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[10px] font-bold text-white dark:bg-blue-700">
-                              {i + 1}
-                            </span>
-                            <span className="pt-0.5">{bp}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+              </article>
 
-                  {teil.usefulPhrases.length > 0 && (
-                    <div className="mt-4">
-                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2">
-                        {AppStrings.usefulPhrasesLabel(lang)}:
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {teil.usefulPhrases.map((phrase, idx) => (
-                          <span
-                            key={idx}
-                            className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-xs font-medium text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200"
-                          >
-                            {phrase}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4 dark:border-blue-900/60 dark:bg-blue-950/30">
-                <div>
-                  <h4 className="text-xs font-bold text-blue-900 dark:text-blue-300">
-                    {AppStrings.officialModelAnswerLabel(lang)}
-                  </h4>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              {/* Candidate's Own Practice / Transcript Input (No Model Answers Mixed In) */}
+              <div className="rounded-xl border border-slate-300 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                    {AppStrings.speakingTranscriptLabel(lang)}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSheetMode('ANSWERS')}
+                    className="text-[11px] font-bold text-emerald-700 hover:underline dark:text-emerald-400"
+                  >
                     {lang === 'en'
-                      ? 'Listen to the sample A1 dialogue or insert it below for practice.'
-                      : 'Hören Sie sich den A1-Musterdialog an oder fügen Sie ihn zum Üben unten ein.'}
-                  </p>
+                      ? 'View Answers Separately →'
+                      : 'Antworten getrennt öffnen →'}
+                  </button>
                 </div>
-                <button
-                  onClick={() => {
-                    if (isPlayingThis) {
-                      stopAudio();
-                    } else {
-                      playAudio(trackId, teil.sampleDialogueOrSpeech);
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white shadow-xs whitespace-nowrap transition ${
-                    isPlayingThis
-                      ? 'bg-red-600 hover:bg-red-700'
-                      : 'bg-blue-800 hover:bg-blue-900'
-                  }`}
-                >
-                  {isPlayingThis ? (
-                    <>
-                      <Square className="h-4 w-4 fill-current" />
-                      <span>{lang === 'en' ? 'Stop' : 'Stopp'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="h-4 w-4" />
-                      <span>{lang === 'en' ? 'Listen' : 'Anhören'}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  {AppStrings.speakingTranscriptLabel(lang)}
-                </label>
                 <textarea
                   value={speakingSubmission}
                   onChange={(e) => updateSpeakingSubmission(e.target.value)}
                   placeholder={AppStrings.speakingTranscriptHint(lang)}
-                  rows={12}
-                  className="mt-2.5 min-h-[240px] w-full rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm leading-7 text-slate-900 shadow-inner focus:border-blue-500 focus:bg-white focus:outline-hidden dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  rows={8}
+                  className="mt-2.5 min-h-[190px] w-full rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-7 text-slate-900 shadow-inner focus:border-blue-500 focus:bg-white focus:outline-hidden dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                 />
-                <div className="mt-2 flex justify-end">
-                  <button
-                    onClick={() => updateSpeakingSubmission(teil.sampleDialogueOrSpeech)}
-                    className="text-xs text-blue-700 hover:underline dark:text-blue-400"
-                  >
-                    {lang === 'en' ? 'Insert Model Dialogue' : 'Musterdialog einfügen'}
-                  </button>
+              </div>
+            </div>
+          )}
+
+          {/* =============================================================== */}
+          {/* MODE 2: SEPARATE ANSWERS, MODEL DIALOGUES & ASSESSMENT RUBRIC   */}
+          {/* =============================================================== */}
+          {teil && activeSheetMode === 'ANSWERS' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                <div>
+                  <span className="font-extrabold text-emerald-900 dark:text-emerald-300">
+                    {lang === 'en'
+                      ? 'Separate Answer & Solution Section'
+                      : 'Getrennter Lösungs- & Bewertungsbereich'}
+                  </span>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    {lang === 'en'
+                      ? 'Kept strictly separate from the candidate question sheet.'
+                      : 'Streng getrennt vom Aufgabenbogen für Kandidatinnen und Kandidaten.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateSpeakingSubmission(teil.sampleDialogueOrSpeech);
+                    setActiveSheetMode('QUESTIONS');
+                  }}
+                  className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300"
+                >
+                  {lang === 'en'
+                    ? 'Copy Sample into Practice Notes'
+                    : 'Musterdialog in Übungsnotizen übernehmen'}
+                </button>
+              </div>
+
+              <OsdAnswerSectionCard
+                teil={teil}
+                lang={lang}
+                showEnglish={showAnswerEn}
+                onToggleEnglish={() => setShowAnswerEn((v) => !v)}
+                isPlaying={isPlayingThis}
+                onToggleAudio={() => {
+                  if (isPlayingThis) {
+                    stopAudio();
+                  } else {
+                    playAudio(trackId, teil.sampleDialogueOrSpeech);
+                  }
+                }}
+              />
+
+              {/* Official Assessment Rubric & Overview (Kept Separate from Questions) */}
+              <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <div className="border-b border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-white">
+                  {lang === 'en'
+                    ? 'Official ÖSD A1 Assessment Criteria (75 Points)'
+                    : 'Bewertungskriterien & Prüfungsübersicht (ÖSD Zertifikat A1 · 75 Punkte)'}
+                </div>
+                <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-slate-800">
+                  {SPRECHEN_OVERVIEW_ROWS.map((row, idx) => (
+                    <div
+                      key={row.part}
+                      className={`p-3 ${
+                        idx === currentPartIndex ? 'bg-amber-50/50 dark:bg-amber-950/20' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white">
+                        <span>{row.part}</span>
+                        <span className="text-blue-800 dark:text-amber-400">{row.maxPoints}</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        {row.taskFormat}
+                      </p>
+                      <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                        {SPRECHEN_RUBRIC_ROWS[idx]?.criteria} &middot; {row.duration}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -458,8 +567,8 @@ export const ExamRunnerScreen: React.FC = () => {
           <h3 className="mt-4 text-lg font-bold">{AppStrings.evaluatingMsg(lang)}</h3>
           <p className="mt-1 max-w-sm text-xs text-slate-300">
             {lang === 'en'
-              ? 'Applying official Goethe / ÖSD A1 assessment criteria...'
-              : 'Anwendung der offiziellen Goethe / ÖSD A1 Bewertungskriterien...'}
+              ? 'Applying official ÖSD A1 assessment criteria...'
+              : 'Anwendung der offiziellen ÖSD A1 Bewertungskriterien...'}
           </p>
         </div>
       )}

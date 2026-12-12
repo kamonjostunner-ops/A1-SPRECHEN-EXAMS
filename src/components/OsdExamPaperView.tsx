@@ -1,7 +1,7 @@
 import React from 'react';
 import { Square, Volume2 } from 'lucide-react';
 import { AppStrings } from '../data/appStrings';
-import { OSD_ANSWER_KEY_TIPS_EN } from '../data/sprechenSpec';
+import { OSD_A2_ANSWER_KEY_TIPS_EN, OSD_ANSWER_KEY_TIPS_EN } from '../data/sprechenSpec';
 import { AppLanguage, SprechenTeil } from '../types/exam';
 import {
   pairDialogueLines,
@@ -90,6 +90,7 @@ export const OsdDottedTaskBanner: React.FC<OsdDottedTaskBannerProps> = ({
 interface OsdQuestionTaskBodyProps {
   teil: SprechenTeil;
   lang: AppLanguage;
+  isA2?: boolean;
   showEnglish?: boolean;
   onToggleEnglish?: () => void;
   selectedBildNum?: number;
@@ -99,13 +100,18 @@ interface OsdQuestionTaskBodyProps {
 export const OsdQuestionTaskBody: React.FC<OsdQuestionTaskBodyProps> = ({
   teil,
   lang,
+  isA2 = false,
   showEnglish = false,
   onToggleEnglish,
   selectedBildNum,
   onSelectBild,
 }) => {
   const rightPointsLabel =
-    teil.teilNumber === 1 ? undefined : 'insgesamt 25 Punkte';
+    teil.teilNumber === 1
+      ? undefined
+      : isA2
+      ? 'insgesamt 10 Punkte'
+      : 'insgesamt 25 Punkte';
 
   return (
     <div>
@@ -227,6 +233,7 @@ export const OsdQuestionTaskBody: React.FC<OsdQuestionTaskBodyProps> = ({
 interface OsdAnswerSectionCardProps {
   teil: SprechenTeil;
   lang: AppLanguage;
+  isA2?: boolean;
   showEnglish: boolean;
   onToggleEnglish?: () => void;
   isPlaying?: boolean;
@@ -237,21 +244,25 @@ function renderStyledDialogueLine(line: string, idx: number): React.ReactNode {
   const trimmed = line.trim();
   if (!trimmed) return null;
 
-  if (/^Examiner:/i.test(trimmed)) {
-    const rest = trimmed.replace(/^Examiner:\s*/i, '');
+  const examinerMatch = trimmed.match(/^(Examiner|A):\s*(.*)$/i);
+  if (examinerMatch) {
     return (
       <p key={idx} className="text-xs sm:text-sm leading-relaxed text-slate-900 dark:text-slate-100">
-        <strong className="font-extrabold text-red-700 dark:text-red-400">Examiner:</strong>{' '}
-        <span>{rest}</span>
+        <strong className="font-extrabold text-red-700 dark:text-red-400">
+          {examinerMatch[1]}:
+        </strong>{' '}
+        <span>{examinerMatch[2]}</span>
       </p>
     );
   }
-  if (/^Student:/i.test(trimmed)) {
-    const rest = trimmed.replace(/^Student:\s*/i, '');
+  const studentMatch = trimmed.match(/^(Student|B):\s*(.*)$/i);
+  if (studentMatch) {
     return (
       <p key={idx} className="text-xs sm:text-sm leading-relaxed text-slate-900 dark:text-slate-100">
-        <strong className="font-extrabold text-red-700 dark:text-red-400">Student:</strong>{' '}
-        <span className="font-semibold">{rest}</span>
+        <strong className="font-extrabold text-blue-800 dark:text-sky-400">
+          {studentMatch[1]}:
+        </strong>{' '}
+        <span className="font-semibold">{studentMatch[2]}</span>
       </p>
     );
   }
@@ -303,6 +314,7 @@ function renderStyledDialogueLine(line: string, idx: number): React.ReactNode {
 export const OsdAnswerSectionCard: React.FC<OsdAnswerSectionCardProps> = ({
   teil,
   lang,
+  isA2 = false,
   showEnglish,
   onToggleEnglish,
   isPlaying = false,
@@ -330,7 +342,7 @@ export const OsdAnswerSectionCard: React.FC<OsdAnswerSectionCardProps> = ({
     <div className="rounded-xl border border-slate-300 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
       <OsdDottedTaskBanner
         title={teil.title}
-        rightLabel="Musterlösung · max. 25 P."
+        rightLabel={isA2 ? 'Musterlösung · max. 10 P.' : 'Musterlösung · max. 25 P.'}
         action={
           <div className="flex items-center gap-1.5">
             {teil.sampleDialogueOrSpeechEn && onToggleEnglish && (
@@ -485,7 +497,9 @@ export const OsdAnswerSectionCard: React.FC<OsdAnswerSectionCardProps> = ({
                       <img
                         src={pic.imageUrl}
                         alt={pic.label}
-                        className="mx-auto max-h-48 w-auto object-contain"
+                        className={`mx-auto w-auto object-contain ${
+                          isA2 && teil.teilNumber === 2 ? 'max-h-[340px]' : 'max-h-48'
+                        }`}
                       />
                     </div>
                   </div>
@@ -566,19 +580,22 @@ export const OsdAnswerSectionCard: React.FC<OsdAnswerSectionCardProps> = ({
   );
 };
 
-export const OsdAnswerSheetTipsCard: React.FC = () => {
+export const OsdAnswerSheetTipsCard: React.FC<{ isA2?: boolean }> = ({
+  isA2 = false,
+}) => {
+  const tips = isA2 ? OSD_A2_ANSWER_KEY_TIPS_EN : OSD_ANSWER_KEY_TIPS_EN;
   return (
     <div className="overflow-hidden rounded-xl border border-amber-300/80 bg-white shadow-xs dark:border-amber-800/60 dark:bg-slate-900">
       <div className="border-b border-amber-200 bg-amber-50/90 px-5 py-3 dark:border-amber-900/60 dark:bg-amber-950/40">
         <div className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-slate-950 dark:text-amber-200">
-          {OSD_ANSWER_KEY_TIPS_EN.title}
+          {tips.title}
         </div>
         <p className="mt-0.5 text-[11px] sm:text-xs font-medium text-slate-600 dark:text-slate-300">
-          {OSD_ANSWER_KEY_TIPS_EN.subtitle}
+          {tips.subtitle}
         </p>
       </div>
       <div className="divide-y divide-slate-200 p-5 dark:divide-slate-800">
-        {OSD_ANSWER_KEY_TIPS_EN.groups.map((group) => (
+        {tips.groups.map((group) => (
           <div key={group.heading} className="py-3 first:pt-0 last:pb-0">
             <h4 className="text-xs sm:text-sm font-extrabold text-blue-900 dark:text-blue-300">
               {group.heading}

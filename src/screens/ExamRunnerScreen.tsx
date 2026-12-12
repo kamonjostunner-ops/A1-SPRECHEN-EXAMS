@@ -26,12 +26,8 @@ import {
 } from '../components/OsdExamPaperView';
 import { useExam } from '../context/ExamContext';
 import { AppStrings } from '../data/appStrings';
-import {
-  SPRECHEN_OVERVIEW_ROWS,
-  SPRECHEN_RUBRIC_ROWS,
-  SPRECHEN_TIMING,
-} from '../data/sprechenSpec';
-import { ExportScope } from '../types/exam';
+import { getSprechenSpec } from '../data/sprechenSpec';
+import { ExportScope, isA2ExamSet } from '../types/exam';
 
 export const ExamRunnerScreen: React.FC = () => {
   const {
@@ -79,6 +75,8 @@ export const ExamRunnerScreen: React.FC = () => {
 
   const isLowTime = secondsRemaining < 3 * 60;
   const partCount = selectedExam.sprechenTeile.length;
+  const isA2 = isA2ExamSet(selectedExam) || selectedModule === 'OSD_A2_SPRECHEN';
+  const spec = getSprechenSpec(isA2);
 
   const handleOpenDownload = (
     scope: ExportScope = selectedModule,
@@ -123,8 +121,12 @@ export const ExamRunnerScreen: React.FC = () => {
             </button>
             <div>
               <div className="flex items-center gap-2">
-                <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-slate-950 uppercase tracking-widest shadow-xs">
-                  A1 ZERTIFIKAT PRÜFUNG
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-black text-slate-950 uppercase tracking-widest shadow-xs ${
+                    isA2 ? 'bg-cyan-400' : 'bg-amber-500'
+                  }`}
+                >
+                  {isA2 ? 'A2 ZERTIFIKAT PRÜFUNG' : 'A1 ZERTIFIKAT PRÜFUNG'}
                 </span>
                 <span className="font-mono text-xs font-bold text-amber-400">
                   {selectedExam.serialNumber}
@@ -272,7 +274,7 @@ export const ExamRunnerScreen: React.FC = () => {
             >
               <div className="flex items-center gap-2.5">
                 <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white dark:bg-blue-800">
-                  ösd A1
+                  {isA2 ? 'ösd A2' : 'ösd A1'}
                 </span>
                 <span className="text-xs font-bold text-slate-900 dark:text-white">
                   {lang === 'en'
@@ -425,7 +427,11 @@ export const ExamRunnerScreen: React.FC = () => {
               <article className="rounded-xl border border-slate-300 bg-white p-6 sm:p-8 shadow-md dark:border-slate-700 dark:bg-slate-900">
                 <OsdQuestionPaperHeader
                   rightTopLabel={
-                    teil.teilNumber === 1
+                    isA2
+                      ? teil.teilNumber === 1
+                        ? 'ca. 10 Min. • Aufgabe 1: 10 Punkte (insg. 20 P.)'
+                        : 'ca. 10 Min. • Aufgabe 2: 10 Punkte'
+                      : teil.teilNumber === 1
                       ? 'insgesamt ca. 10 Minuten, max. 25 Punkte'
                       : 'insgesamt ca. 10 Minuten'
                   }
@@ -434,15 +440,16 @@ export const ExamRunnerScreen: React.FC = () => {
                 <OsdQuestionTaskBody
                   teil={teil}
                   lang={lang}
+                  isA2={isA2}
                   showEnglish={showEnglishHelper}
                   onToggleEnglish={() => setShowEnglishHelper((v) => !v)}
-                  selectedBildNum={teil.teilNumber === 2 ? selectedBildNum : undefined}
-                  onSelectBild={teil.teilNumber === 2 ? setSelectedBildNum : undefined}
+                  selectedBildNum={!isA2 && teil.teilNumber === 2 ? selectedBildNum : undefined}
+                  onSelectBild={!isA2 && teil.teilNumber === 2 ? setSelectedBildNum : undefined}
                 />
 
                 <div className="mt-6 flex items-center justify-between border-t border-slate-200 pt-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                   <span>
-                    {SPRECHEN_TIMING.osdCode} &middot; {selectedExam.serialNumber}
+                    {spec.timing.osdCode} &middot; {selectedExam.serialNumber}
                   </span>
                   <span>
                     {lang === 'en'
@@ -514,6 +521,7 @@ export const ExamRunnerScreen: React.FC = () => {
               <OsdAnswerSectionCard
                 teil={teil}
                 lang={lang}
+                isA2={isA2}
                 showEnglish={showAnswerEn}
                 onToggleEnglish={() => setShowAnswerEn((v) => !v)}
                 isPlaying={isPlayingThis}
@@ -530,11 +538,15 @@ export const ExamRunnerScreen: React.FC = () => {
               <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
                 <div className="border-b border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-white">
                   {lang === 'en'
-                    ? 'Official ÖSD A1 Assessment Criteria (75 Points)'
-                    : 'Bewertungskriterien & Prüfungsübersicht (ÖSD Zertifikat A1 · 75 Punkte)'}
+                    ? `Official ÖSD ${isA2 ? 'A2' : 'A1'} Assessment Criteria (${spec.timing.totalPoints} Points)`
+                    : `Bewertungskriterien & Prüfungsübersicht (${spec.timing.examName} · ${spec.timing.totalPoints} Punkte)`}
                 </div>
-                <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-slate-800">
-                  {SPRECHEN_OVERVIEW_ROWS.map((row, idx) => (
+                <div
+                  className={`grid grid-cols-1 divide-y divide-slate-200 sm:divide-x sm:divide-y-0 dark:divide-slate-800 ${
+                    isA2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                  }`}
+                >
+                  {spec.overviewRows.map((row, idx) => (
                     <div
                       key={row.part}
                       className={`p-3 ${
@@ -549,7 +561,7 @@ export const ExamRunnerScreen: React.FC = () => {
                         {row.taskFormat}
                       </p>
                       <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-                        {SPRECHEN_RUBRIC_ROWS[idx]?.criteria} &middot; {row.duration}
+                        {spec.rubricRows[idx]?.criteria} &middot; {row.duration}
                       </p>
                     </div>
                   ))}
@@ -567,8 +579,8 @@ export const ExamRunnerScreen: React.FC = () => {
           <h3 className="mt-4 text-lg font-bold">{AppStrings.evaluatingMsg(lang)}</h3>
           <p className="mt-1 max-w-sm text-xs text-slate-300">
             {lang === 'en'
-              ? 'Applying official ÖSD A1 assessment criteria...'
-              : 'Anwendung der offiziellen ÖSD A1 Bewertungskriterien...'}
+              ? `Applying official ÖSD ${isA2 ? 'A2' : 'A1'} assessment criteria...`
+              : `Anwendung der offiziellen ÖSD ${isA2 ? 'A2' : 'A1'} Bewertungskriterien...`}
           </p>
         </div>
       )}

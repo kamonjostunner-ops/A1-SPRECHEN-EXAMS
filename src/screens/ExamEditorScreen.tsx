@@ -22,14 +22,15 @@ import { A4LiveExamEditor } from '../components/A4LiveExamEditor';
 import { DownloadExamDialog } from '../components/DownloadExamDialog';
 import { useExam } from '../context/ExamContext';
 import {
-  ExamModuleType,
   ExamSet,
   ExportScope,
+  isA2ExamSet,
 } from '../types/exam';
 
 export const ExamEditorScreen: React.FC = () => {
   const {
     allExamSets,
+    selectedExam,
     updateExamSet,
     resetExamSetToDefault,
     createNewExamSet,
@@ -42,7 +43,7 @@ export const ExamEditorScreen: React.FC = () => {
   const lang = settings.appLanguage;
 
   const [selectedSerial, setSelectedSerial] = useState<string>(
-    examSets[0]?.serialNumber || 'OSD-A1-SP-01'
+    selectedExam?.serialNumber || examSets[0]?.serialNumber || 'OSD-A1-SP-01'
   );
   const [activeModuleTab, setActiveModuleTab] = useState<
     'A4_LIVE' | 'META' | 'OSD_SPRECHEN' | 'JSON'
@@ -151,6 +152,8 @@ export const ExamEditorScreen: React.FC = () => {
     });
   };
 
+  const isA2 = isA2ExamSet(editingExam);
+
   return (
     <div className="min-h-screen bg-slate-100 pb-28 dark:bg-slate-950 dark:text-slate-100">
       {/* Save Toast Notification */}
@@ -183,8 +186,12 @@ export const ExamEditorScreen: React.FC = () => {
             </button>
             <div>
               <div className="flex items-center gap-2">
-                <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-slate-950 uppercase tracking-wider">
-                  A1 ZERTIFIKAT PRÜFUNG
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-black text-slate-950 uppercase tracking-wider ${
+                    isA2 ? 'bg-cyan-400' : 'bg-amber-500'
+                  }`}
+                >
+                  {isA2 ? 'A2 ZERTIFIKAT PRÜFUNG' : 'A1 ZERTIFIKAT PRÜFUNG'}
                 </span>
                 <h1 className="text-sm font-extrabold text-white sm:text-base flex items-center gap-1.5">
                   <FileEdit className="h-4 w-4 text-amber-400" />
@@ -214,7 +221,7 @@ export const ExamEditorScreen: React.FC = () => {
             <button
               onClick={() => {
                 handleSave();
-                startExam(editingExam, 'OSD_SPRECHEN');
+                startExam(editingExam, isA2 ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN');
               }}
               className="hidden sm:flex items-center gap-1 rounded-xl bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800 transition"
               title="Prüfung jetzt interaktiv im Runner starten"
@@ -240,13 +247,17 @@ export const ExamEditorScreen: React.FC = () => {
 
       {/* Main Container */}
       <main className="mx-auto max-w-7xl px-4 pt-4 sm:px-6">
-        {/* Prominent A1 Certification Banner */}
+        {/* Prominent Certification Banner */}
         <div className="mb-4 overflow-hidden rounded-2xl border border-blue-900/60 bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 p-4 text-white shadow-lg">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <span className="rounded bg-amber-500 px-2 py-0.5 text-xs font-black uppercase tracking-wider text-slate-950">
-                  A1 ZERTIFIKAT PRÜFUNG
+                <span
+                  className={`rounded px-2 py-0.5 text-xs font-black uppercase tracking-wider text-slate-950 ${
+                    isA2 ? 'bg-cyan-400' : 'bg-amber-500'
+                  }`}
+                >
+                  {isA2 ? 'A2 ZERTIFIKAT PRÜFUNG' : 'A1 ZERTIFIKAT PRÜFUNG'}
                 </span>
                 <span className="text-xs font-semibold text-blue-200">
                   Offizieller Modellprüfungssatz-Editor
@@ -332,7 +343,11 @@ export const ExamEditorScreen: React.FC = () => {
               isSpecial: true,
             },
             { id: 'META' as const, label: 'Metadaten & Info', icon: Info },
-            { id: 'OSD_SPRECHEN' as const, label: 'ÖSD Sprechen (3 Aufgaben)', icon: MessageSquare },
+            {
+              id: 'OSD_SPRECHEN' as const,
+              label: `ÖSD Sprechen (${editingExam.sprechenTeile.length} Aufgaben)`,
+              icon: MessageSquare,
+            },
             { id: 'JSON' as const, label: 'JSON Code', icon: FileDown },
           ].map((tab) => {
             const isActive = activeModuleTab === tab.id;
@@ -682,7 +697,7 @@ export const ExamEditorScreen: React.FC = () => {
             </div>
             <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {lang === 'en'
-                ? `Reset "${editingExam.title}" to original ÖSD A1 default content? All custom edits will be reverted.`
+                ? `Reset "${editingExam.title}" to original ÖSD ${isA2 ? 'A2' : 'A1'} default content? All custom edits will be reverted.`
                 : `Möchten Sie "${editingExam.title}" auf den ursprünglichen ÖSD-Modellinhalt zurücksetzen? Alle individuellen Änderungen gehen verloren.`}
             </p>
             <div className="mt-6 flex justify-end gap-2.5">

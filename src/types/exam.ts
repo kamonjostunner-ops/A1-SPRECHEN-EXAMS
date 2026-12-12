@@ -1,4 +1,4 @@
-export type ExamModuleType = 'OSD_SPRECHEN';
+export type ExamModuleType = 'OSD_SPRECHEN' | 'OSD_A2_SPRECHEN';
 
 export interface ExamModuleInfo {
   type: ExamModuleType;
@@ -11,10 +11,17 @@ export interface ExamModuleInfo {
 export const EXAM_MODULES: Record<ExamModuleType, ExamModuleInfo> = {
   OSD_SPRECHEN: {
     type: 'OSD_SPRECHEN',
-    displayName: 'ÖSD SPRECHEN EXAMS',
-    germanName: 'ÖSD SPRECHEN EXAMS',
+    displayName: 'A1 ÖSD SPRECHEN EXAMS',
+    germanName: 'A1 ÖSD SPRECHEN EXAMS',
     defaultDurationMinutes: 10,
     maxPoints: 75,
+  },
+  OSD_A2_SPRECHEN: {
+    type: 'OSD_A2_SPRECHEN',
+    displayName: 'A2 ÖSD SPRECHEN EXAMS',
+    germanName: 'A2 ÖSD SPRECHEN EXAMS',
+    defaultDurationMinutes: 10,
+    maxPoints: 20,
   },
 };
 
@@ -56,7 +63,17 @@ export interface ExamSet {
   subtitle: string;
   examBoard: string;
   theme: string;
+  level?: 'A1' | 'A2';
   sprechenTeile: SprechenTeil[];
+}
+
+export function isA2ExamSet(exam?: Partial<ExamSet> | null): boolean {
+  if (!exam) return false;
+  return (
+    exam.level === 'A2' ||
+    /^OSD-A2-/i.test(exam.serialNumber || '') ||
+    /Zertifikat\s+A2/i.test(exam.examBoard || '')
+  );
 }
 
 export interface ExamAttempt {

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { ALL_EXAM_SETS, OSD_EXAM_SETS } from '../data/examSets';
+import { OSD_A2_EXAM_SETS } from '../data/a2ExamSets';
 import { AudioEngineMode, AudioPlayerState, audioPlayer } from '../services/audioPlayer';
 import { ExamExportManager } from '../services/exportManager';
 import { geminiService, GeneratorVisualMode } from '../services/geminiService';
@@ -14,6 +15,7 @@ import {
   ExamModuleType,
   ExamSet,
   ExportScope,
+  isA2ExamSet,
 } from '../types/exam';
 
 const DEFAULT_CANDIDATE_DETAILS: CandidateDetails = {
@@ -54,6 +56,7 @@ interface ExamContextType {
   currentScreen: AppScreen;
   navigateTo: (screen: AppScreen) => void;
   osdExamSets: ExamSet[];
+  osdA2ExamSets: ExamSet[];
   allExamSets: ExamSet[];
   selectedExam: ExamSet;
   selectExam: (exam: ExamSet) => void;
@@ -214,6 +217,7 @@ function loadStoredSets(storageKey: string, defaults: ExamSet[]): ExamSet[] {
             subtitle: s.subtitle || def?.subtitle || '',
             examBoard: s.examBoard || def?.examBoard || 'ÖSD Zertifikat A1',
             theme: s.theme || def?.theme || '',
+            level: s.level || def?.level,
             sprechenTeile:
               Array.isArray(s.sprechenTeile) && s.sprechenTeile.length > 0
                 ? s.sprechenTeile.map((t: any, idx: number) => {
@@ -264,10 +268,13 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [osdExamSets, setOsdExamSets] = useState<ExamSet[]>(() =>
     loadStoredSets('a1_osd_exam_sets_v22', OSD_EXAM_SETS)
   );
+  const [osdA2ExamSets, setOsdA2ExamSets] = useState<ExamSet[]>(() =>
+    loadStoredSets('a2_osd_exam_sets_v1', OSD_A2_EXAM_SETS)
+  );
 
   const allExamSets = useMemo(
-    () => [...osdExamSets],
-    [osdExamSets]
+    () => [...osdExamSets, ...osdA2ExamSets],
+    [osdExamSets, osdA2ExamSets]
   );
 
   const [selectedExam, setSelectedExam] = useState<ExamSet>(
@@ -334,7 +341,10 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!stored) return [];
       const parsed = JSON.parse(stored);
       return Array.isArray(parsed)
-        ? parsed.filter((a: any) => a.moduleName === 'OSD_SPRECHEN')
+        ? parsed.filter(
+            (a: any) =>
+              a.moduleName === 'OSD_SPRECHEN' || a.moduleName === 'OSD_A2_SPRECHEN'
+          )
         : [];
     } catch {
       return [];
@@ -403,12 +413,23 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       localStorage.setItem('a1_osd_exam_sets_v22', JSON.stringify(osdExamSets));
     } catch (e) {
-      console.warn('Failed to save ÖSD exam sets', e);
+      console.warn('Failed to save ÖSD A1 exam sets', e);
     }
     osdExamSets.forEach((s) => {
       void preloadExamSetImages(s);
     });
   }, [osdExamSets]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('a2_osd_exam_sets_v1', JSON.stringify(osdA2ExamSets));
+    } catch (e) {
+      console.warn('Failed to save ÖSD A2 exam sets', e);
+    }
+    osdA2ExamSets.forEach((s) => {
+      void preloadExamSetImages(s);
+    });
+  }, [osdA2ExamSets]);
 
   useEffect(() => {
     try {
@@ -521,15 +542,19 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const selectExam = (exam: ExamSet) => {
     setSelectedExam(exam);
     setAnswerKeySerial(exam.serialNumber);
+    const mod: ExamModuleType = isA2ExamSet(exam) ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN';
+    setSelectedModule(mod);
+    setAnswerKeyModule(mod);
   };
 
   const selectModule = (mod: ExamModuleType) => {
     setSelectedModule(mod);
     setAnswerKeyModule(mod);
-    const firstOsd = osdExamSets[0];
-    if (firstOsd) {
-      setSelectedExam(firstOsd);
-      setAnswerKeySerial(firstOsd.serialNumber);
+    const list = mod === 'OSD_A2_SPRECHEN' ? osdA2ExamSets : osdExamSets;
+    const firstSet = list[0];
+    if (firstSet) {
+      setSelectedExam(firstSet);
+      setAnswerKeySerial(firstSet.serialNumber);
     }
   };
 
@@ -599,9 +624,11 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const resolveBatchSets = (_scope: ExportScope, customSets?: ExamSet[]) => {
+  const resolveBatchSets = (scope: ExportScope, customSets?: ExamSet[]) => {
     if (customSets && customSets.length > 0) return customSets;
-    return osdExamSets;
+    if (scope === 'OSD_A2_SPRECHEN') return osdA2ExamSets;
+    if (scope === 'OSD_SPRECHEN') return osdExamSets;
+    return allExamSets;
   };
 
   const downloadPdf = async (
@@ -773,9 +800,13 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Exam Editor Handlers
   const updateExamSet = (updatedExam: ExamSet) => {
-    setOsdExamSets((prev) =>
-      prev.map((e) => (e.serialNumber === updatedExam.serialNumber ? updatedExam : e))
-    );
+    const updater = (prev: ExamSet[]) =>
+      prev.map((e) => (e.serialNumber === updatedExam.serialNumber ? updatedExam : e));
+    if (isA2ExamSet(updatedExam)) {
+      setOsdA2ExamSets(updater);
+    } else {
+      setOsdExamSets(updater);
+    }
     setSelectedExam((prev) =>
       prev.serialNumber === updatedExam.serialNumber ? updatedExam : prev
     );
@@ -783,21 +814,32 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const addExamSet = (newExam: ExamSet, makeActive: boolean = true) => {
     void preloadExamSetImages(newExam);
-    setOsdExamSets((prev) => {
+    const adder = (prev: ExamSet[]) => {
       const exists = prev.some((e) => e.serialNumber === newExam.serialNumber);
       if (exists) {
         return prev.map((e) => (e.serialNumber === newExam.serialNumber ? newExam : e));
       }
       return [...prev, newExam];
-    });
+    };
+    const isA2 = isA2ExamSet(newExam);
+    if (isA2) {
+      setOsdA2ExamSets(adder);
+    } else {
+      setOsdExamSets(adder);
+    }
     if (makeActive) {
       setSelectedExam(newExam);
       setAnswerKeySerial(newExam.serialNumber);
+      const mod: ExamModuleType = isA2 ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN';
+      setSelectedModule(mod);
+      setAnswerKeyModule(mod);
     }
   };
 
   const deleteExamSet = (serialNumber: string) => {
-    setOsdExamSets((prev) => {
+    const targetIsA2 = osdA2ExamSets.some((e) => e.serialNumber === serialNumber);
+    const setter = targetIsA2 ? setOsdA2ExamSets : setOsdExamSets;
+    setter((prev) => {
       if (prev.length <= 1) return prev;
       const filtered = prev.filter((e) => e.serialNumber !== serialNumber);
       setSelectedExam((cur) =>
@@ -827,7 +869,9 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const resetExamSetToDefault = (serialNumber: string) => {
-    const original = ALL_EXAM_SETS.find((e) => e.serialNumber === serialNumber);
+    const original =
+      OSD_A2_EXAM_SETS.find((e) => e.serialNumber === serialNumber) ||
+      ALL_EXAM_SETS.find((e) => e.serialNumber === serialNumber);
     if (original) {
       updateExamSet(JSON.parse(JSON.stringify(original)));
     }
@@ -835,7 +879,8 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const resetAllExamsToDefault = () => {
     setOsdExamSets(OSD_EXAM_SETS);
-    setSelectedExam(OSD_EXAM_SETS[0]);
+    setOsdA2ExamSets(OSD_A2_EXAM_SETS);
+    setSelectedExam(selectedModule === 'OSD_A2_SPRECHEN' ? OSD_A2_EXAM_SETS[0] : OSD_EXAM_SETS[0]);
     localStorage.removeItem('a1_exam_sets_v1');
     localStorage.removeItem('a1_osd_exam_sets_v1');
     localStorage.removeItem('a1_osd_exam_sets_v2');
@@ -850,9 +895,23 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('a1_osd_exam_sets_v20');
     localStorage.removeItem('a1_osd_exam_sets_v21');
     localStorage.removeItem('a1_osd_exam_sets_v22');
+    localStorage.removeItem('a2_osd_exam_sets_v1');
   };
 
   const createNewExamSet = (): ExamSet => {
+    if (selectedModule === 'OSD_A2_SPRECHEN') {
+      const newIdx = osdA2ExamSets.length + 1;
+      const serial = `OSD-A2-CUSTOM-${newIdx < 10 ? '0' + newIdx : newIdx}`;
+      const base = JSON.parse(JSON.stringify(OSD_A2_EXAM_SETS[0])) as ExamSet;
+      base.serialNumber = serial;
+      base.level = 'A2';
+      base.title = `ÖSD A2 Satz ${newIdx}: Individuelles Thema`;
+      base.theme = 'Neues Thema zur gezielten ÖSD A2 Sprechen-Vorbereitung';
+      setOsdA2ExamSets((prev) => [...prev, base]);
+      setSelectedExam(base);
+      setAnswerKeySerial(base.serialNumber);
+      return base;
+    }
     const newIdx = osdExamSets.length + 1;
     const serial = `OSD-A1-CUSTOM-${newIdx < 10 ? '0' + newIdx : newIdx}`;
     const base = JSON.parse(JSON.stringify(OSD_EXAM_SETS[0])) as ExamSet;
@@ -861,6 +920,7 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     base.theme = 'Neues Thema zur gezielten ÖSD A1 Sprechen-Vorbereitung';
     setOsdExamSets((prev) => [...prev, base]);
     setSelectedExam(base);
+    setAnswerKeySerial(base.serialNumber);
     return base;
   };
 
@@ -869,6 +929,7 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
       currentScreen,
       navigateTo,
       osdExamSets,
+      osdA2ExamSets,
       allExamSets,
       selectedExam,
       selectExam,
@@ -944,6 +1005,7 @@ export const ExamProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [
       currentScreen,
       osdExamSets,
+      osdA2ExamSets,
       allExamSets,
       selectedExam,
       selectedModule,

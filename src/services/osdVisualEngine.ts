@@ -1089,3 +1089,253 @@ export async function compressUploadedPhotoTo4x3(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+export interface A2PlanningRowSpec {
+  question: string;
+  options: [string, string, string];
+  accents?: [string, string, string];
+}
+
+/**
+ * Draws a crisp, authentic ÖSD Zertifikat A2 Aufgabe 2 planning board (4 rows x 3 option cards)
+ * matching the official "Gemeinsam eine Aufgabe lösen" exam sheet layout.
+ */
+export function renderA2PlanningGridPngDataUrl(
+  boardTitle: string,
+  rows: A2PlanningRowSpec[],
+  footerHint = 'Bereiten Sie sich auf das Gespräch vor, Sie haben 10 Minuten Zeit.'
+): string {
+  if (typeof document === 'undefined') {
+    return '/assets/aistudio/Screenshot_20261209-133058_de8b15a8.jpg';
+  }
+
+  const W = 1120;
+  const H = 820;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '/assets/aistudio/Screenshot_20261209-133058_de8b15a8.jpg';
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  // Outer card frame (solid academic border)
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(14, 14, W - 28, H - 56, 12);
+  ctx.stroke();
+
+  // Header band
+  ctx.fillStyle = '#f1f5f9';
+  ctx.beginPath();
+  ctx.roundRect(28, 26, W - 56, 50, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 26px "Noto Sans", Arial, Helvetica, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(boardTitle, W / 2, 52);
+
+  const labelColW = 248;
+  const colsX = [285, 558, 831];
+  const cardW = 245;
+  const startY = 98;
+  const rowStride = 160;
+
+  const defaultPalette = ['#e0f2fe', '#fef3c7', '#dcfce7', '#fce7f3', '#ede9fe', '#ffedd5'];
+  const defaultStrokes = ['#0284c7', '#d97706', '#16a34a', '#db2777', '#7c3aed', '#ea580c'];
+
+  const drawVectorBadge = (
+    cx: number,
+    cy: number,
+    label: string,
+    accentFill: string,
+    accentStroke: string,
+    seed: number
+  ) => {
+    const low = label.toLowerCase();
+    ctx.save();
+    ctx.fillStyle = accentFill;
+    ctx.strokeStyle = accentStroke;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = accentStroke;
+    ctx.fillStyle = accentStroke;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (/wann|tag|abend|nachmittag|vormittag|wochenende|uhr|zeit|samstag|sonntag|freitag/.test(low)) {
+      // Clock / calendar motif
+      ctx.beginPath();
+      ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx, cy - 10);
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + 8, cy + 4);
+      ctx.stroke();
+    } else if (/essen|speisen|buffet|kuchen|kochen|grill|salat|suppe|restaurant|café/.test(low)) {
+      // Plate + fork/knife motif
+      ctx.beginPath();
+      ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (/getränk|trink|saft|kaffee|tee|cola|wasser/.test(low)) {
+      // Cup / glass motif
+      ctx.strokeRect(cx - 10, cy - 12, 18, 24);
+      ctx.beginPath();
+      ctx.arc(cx + 11, cy, 5, -Math.PI / 2, Math.PI / 2);
+      ctx.stroke();
+    } else if (/musik|gitarre|singen|tanz|party|fest/.test(low)) {
+      // Musical note motif
+      ctx.beginPath();
+      ctx.arc(cx - 6, cy + 10, 5, 0, Math.PI * 2);
+      ctx.arc(cx + 8, cy + 6, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx - 1, cy + 10);
+      ctx.lineTo(cx - 1, cy - 12);
+      ctx.lineTo(cx + 13, cy - 16);
+      ctx.lineTo(cx + 13, cy + 6);
+      ctx.stroke();
+    } else if (/bus|zug|bahn|auto|fahrrad|reisen|fahren/.test(low)) {
+      // Transit wheel/train motif
+      ctx.strokeRect(cx - 16, cy - 12, 32, 18);
+      ctx.beginPath();
+      ctx.arc(cx - 9, cy + 11, 4, 0, Math.PI * 2);
+      ctx.arc(cx + 9, cy + 11, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (/ort|wo|park|haus|schule|berg|see|stadt|land|raum|sportplatz|halle/.test(low)) {
+      // Location pin / house / mountain motif
+      ctx.beginPath();
+      ctx.moveTo(cx - 18, cy + 12);
+      ctx.lineTo(cx - 4, cy - 12);
+      ctx.lineTo(cx + 6, cy + 4);
+      ctx.lineTo(cx + 12, cy - 6);
+      ctx.lineTo(cx + 18, cy + 12);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (/\?|\bnoch etwas|\bwas noch/.test(low)) {
+      ctx.font = 'bold 34px "Noto Sans", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', cx, cy + 2);
+    } else {
+      // Checklist / star badge fallback
+      const n = (seed % 3) + 1;
+      ctx.beginPath();
+      if (n === 1) {
+        ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 6, cy);
+        ctx.lineTo(cx - 1, cy + 5);
+        ctx.lineTo(cx + 8, cy - 5);
+        ctx.stroke();
+      } else {
+        ctx.rect(cx - 13, cy - 11, 26, 22);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  };
+
+  rows.slice(0, 4).forEach((row, rIdx) => {
+    const y = startY + rIdx * rowStride;
+
+    // Subtle horizontal separator between rows
+    if (rIdx > 0) {
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(30, y - 10);
+      ctx.lineTo(W - 30, y - 10);
+      ctx.stroke();
+    }
+
+    // Left prompt question
+    ctx.fillStyle = '#1e293b';
+    ctx.font = 'bold 21px "Noto Sans", Arial, Helvetica, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const qWords = row.question.split(/\s+/);
+    const qLines: string[] = [];
+    let qCur = '';
+    for (const w of qWords) {
+      const test = qCur ? `${qCur} ${w}` : w;
+      if (ctx.measureText(test).width > labelColW - 30 && qCur) {
+        qLines.push(qCur);
+        qCur = w;
+      } else {
+        qCur = test;
+      }
+    }
+    if (qCur) qLines.push(qCur);
+    qLines.forEach((ln, li) => {
+      const ly = y + 72 + (li - (qLines.length - 1) / 2) * 26;
+      ctx.fillText(ln, 38, ly);
+    });
+
+    // 3 option cards
+    row.options.forEach((opt, cIdx) => {
+      const cx = colsX[cIdx];
+      const boxH = 112;
+      const boxY = y + 28;
+
+      // Top caption above card
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 17px "Noto Sans", Arial, Helvetica, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(opt, cx + cardW / 2, y + 12, cardW - 6);
+
+      // Card container with soft shadow
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 3;
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(cx, boxY, cardW, boxH, 12);
+      ctx.fill();
+      ctx.restore();
+      ctx.stroke();
+
+      const paletteIdx = (rIdx * 3 + cIdx) % defaultPalette.length;
+      drawVectorBadge(
+        cx + cardW / 2,
+        boxY + boxH / 2,
+        opt,
+        defaultPalette[paletteIdx],
+        defaultStrokes[paletteIdx],
+        rIdx * 3 + cIdx
+      );
+    });
+  });
+
+  // Official prep instruction footer
+  ctx.fillStyle = '#334155';
+  ctx.font = 'italic 17px "Noto Sans", Arial, Helvetica, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(footerHint, 28, H - 20);
+
+  return canvas.toDataURL('image/png');
+}
+

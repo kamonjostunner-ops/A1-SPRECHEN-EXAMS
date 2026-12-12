@@ -39,6 +39,7 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
 }) => {
   const {
     osdExamSets,
+    osdA2ExamSets,
     allExamSets,
     settings,
     candidateDetails,
@@ -58,7 +59,11 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
   const [previewZoom, setPreviewZoom] = useState<number>(1.0);
   const [includeAnswers, setIncludeAnswers] = useState<boolean>(true);
 
-  const availableSets = osdExamSets;
+  const availableSets = useMemo(() => {
+    if (selectedScope === 'OSD_A2_SPRECHEN') return osdA2ExamSets;
+    if (selectedScope === 'OSD_SPRECHEN') return osdExamSets;
+    return allExamSets;
+  }, [selectedScope, osdExamSets, osdA2ExamSets, allExamSets]);
 
   const [selectedSetSerials, setSelectedSetSerials] = useState<string[]>(() =>
     availableSets.map((e) => e.serialNumber)
@@ -293,15 +298,17 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
   };
 
   const scopeTitle =
-    selectedScope === 'OSD_SPRECHEN'
-      ? 'ÖSD SPRECHEN EXAMS'
+    selectedScope === 'OSD_A2_SPRECHEN'
+      ? 'A2 ÖSD SPRECHEN EXAMS'
+      : selectedScope === 'OSD_SPRECHEN'
+      ? 'A1 ÖSD SPRECHEN EXAMS'
       : selectedScope === 'ANSWER_KEY'
       ? lang === 'en'
-        ? 'Answers & Evaluation'
-        : 'Antworten & Bewertung'
+        ? 'Answers & Evaluation (A1 + A2)'
+        : 'Antworten & Bewertung (A1 + A2)'
       : lang === 'en'
-      ? 'All ÖSD A1 Speaking Sets'
-      : 'Komplettheft (ÖSD A1)';
+      ? 'All ÖSD A1 & A2 Speaking Sets'
+      : 'Komplettheft (ÖSD A1 + A2)';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-xs overflow-y-auto">
@@ -385,20 +392,22 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
                 {lang === 'en' ? 'Select Module to Download' : 'Prüfungsmodul für Stapel-Download auswählen'}
               </label>
-              <div className="grid grid-cols-3 gap-2">
-                {(['OSD_SPRECHEN', 'FULL_BOOKLET', 'ANSWER_KEY'] as ExportScope[]).map(
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(['OSD_SPRECHEN', 'OSD_A2_SPRECHEN', 'FULL_BOOKLET', 'ANSWER_KEY'] as ExportScope[]).map(
                   (mod) => {
                     const isSelected = selectedScope === mod;
                     const label =
                       mod === 'OSD_SPRECHEN'
-                        ? `ÖSD SPRECHEN (${osdExamSets.length})`
+                        ? `A1 ÖSD (${osdExamSets.length})`
+                        : mod === 'OSD_A2_SPRECHEN'
+                        ? `A2 ÖSD (${osdA2ExamSets.length})`
                         : mod === 'ANSWER_KEY'
                         ? lang === 'en'
                           ? 'Answers & Rubric'
                           : 'Antworten & Bewertung'
                         : lang === 'en'
-                        ? `Full Booklet (${allExamSets.length})`
-                        : 'Komplettheft';
+                        ? `All A1+A2 (${allExamSets.length})`
+                        : `Alle A1+A2 (${allExamSets.length})`;
                     return (
                       <button
                         key={mod}
@@ -631,7 +640,11 @@ export const BatchModuleDownloadDialog: React.FC<BatchModuleDownloadDialogProps>
                         {isChecked && <Check className="h-2.5 w-2.5" />}
                       </div>
                       <span className="truncate">
-                        {idx + 1}. {exam.serialNumber.replace('DE-A1-', '').replace('OSD-A1-', 'ÖSD ')}
+                        {idx + 1}.{' '}
+                        {exam.serialNumber
+                          .replace('DE-A1-', '')
+                          .replace('OSD-A1-', 'A1 ')
+                          .replace('OSD-A2-', 'A2 ')}
                       </span>
                     </button>
                   );

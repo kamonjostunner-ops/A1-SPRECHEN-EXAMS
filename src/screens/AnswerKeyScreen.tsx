@@ -2,15 +2,11 @@ import React, { useState, useMemo } from 'react';
 import {
   AlertCircle,
   Archive,
-  BookOpen,
-  Eye,
-  FileText,
-  Loader2,
-  Printer,
   X,
 } from 'lucide-react';
 import { BatchModuleDownloadDialog } from '../components/BatchModuleDownloadDialog';
 import { DownloadExamDialog } from '../components/DownloadExamDialog';
+import { ExamActionToolbar } from '../components/ExamActionToolbar';
 import {
   OsdAnswerSectionCard,
   OsdAnswerSheetTipsCard,
@@ -18,16 +14,20 @@ import {
 import { TopNavBar } from '../components/TopNavBar';
 import { useExam } from '../context/ExamContext';
 import { AppStrings } from '../data/appStrings';
-import { SPRECHEN_RUBRIC_ROWS } from '../data/sprechenSpec';
-import { EXAM_MODULES, ExamModuleType, ExportScope } from '../types/exam';
+import { getSprechenSpec } from '../data/sprechenSpec';
+import { EXAM_MODULES, ExamModuleType, ExportScope, isA2ExamSet } from '../types/exam';
 
 export const AnswerKeyScreen: React.FC = () => {
   const {
     osdExamSets,
+    osdA2ExamSets,
     answerKeySelectedSerial,
     setAnswerKeySerial,
     answerKeySelectedModule,
     setAnswerKeyModule,
+    startExam,
+    selectExam,
+    navigateTo,
     downloadSolutionPdf,
     downloadDocx,
     playAudio,
@@ -70,7 +70,8 @@ export const AnswerKeyScreen: React.FC = () => {
     }
   };
 
-  const activeBankSets = osdExamSets;
+  const activeBankSets =
+    answerKeySelectedModule === 'OSD_A2_SPRECHEN' ? osdA2ExamSets : osdExamSets;
 
   const currentExam = useMemo(() => {
     return (
@@ -78,6 +79,9 @@ export const AnswerKeyScreen: React.FC = () => {
       activeBankSets[0]
     );
   }, [activeBankSets, answerKeySelectedSerial]);
+
+  const isA2 = isA2ExamSet(currentExam) || answerKeySelectedModule === 'OSD_A2_SPRECHEN';
+  const spec = getSprechenSpec(isA2);
 
   if (!currentExam) {
     return (
@@ -102,8 +106,12 @@ export const AnswerKeyScreen: React.FC = () => {
         <div className="mb-4 overflow-hidden rounded-xl border border-blue-900/40 bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 p-3.5 text-white shadow-md">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-800/60 pb-2">
             <div className="flex items-center gap-2">
-              <span className="rounded bg-amber-500 px-2 py-0.5 text-xs font-black uppercase tracking-widest text-slate-950 shadow-xs">
-                A1 ZERTIFIKAT PRÜFUNG
+              <span
+                className={`rounded px-2 py-0.5 text-xs font-black uppercase tracking-widest text-slate-950 shadow-xs ${
+                  isA2 ? 'bg-cyan-400' : 'bg-amber-500'
+                }`}
+              >
+                {isA2 ? 'A2 ZERTIFIKAT PRÜFUNG' : 'A1 ZERTIFIKAT PRÜFUNG'}
               </span>
               <span className="font-mono text-xs font-bold text-amber-400">
                 {currentExam.serialNumber}
@@ -116,6 +124,36 @@ export const AnswerKeyScreen: React.FC = () => {
           <p className="mt-1.5 text-xs text-slate-300">
             <strong>Themenschwerpunkt:</strong> {currentExam.theme}
           </p>
+        </div>
+
+        {/* Module Level Switcher (A1 & A2) */}
+        <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {(Object.keys(EXAM_MODULES) as ExamModuleType[]).map((mod) => {
+            const isSelected = mod === answerKeySelectedModule;
+            const info = EXAM_MODULES[mod];
+            const modCount =
+              mod === 'OSD_A2_SPRECHEN' ? osdA2ExamSets.length : osdExamSets.length;
+            return (
+              <button
+                key={mod}
+                onClick={() => {
+                  setAnswerKeyModule(mod);
+                  const nextList =
+                    mod === 'OSD_A2_SPRECHEN' ? osdA2ExamSets : osdExamSets;
+                  if (nextList[0]) {
+                    setAnswerKeySerial(nextList[0].serialNumber);
+                  }
+                }}
+                className={`rounded-lg px-3 py-2 text-center text-xs font-bold transition ${
+                  isSelected
+                    ? 'bg-blue-800 text-white shadow-xs ring-2 ring-amber-400'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                {lang === 'en' ? info.displayName : info.germanName} ({modCount})
+              </button>
+            );
+          })}
         </div>
 
         {/* Serial Number Selector Chips */}
@@ -150,82 +188,19 @@ export const AnswerKeyScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Module Banner Bar */}
-        <div className="mt-4 grid grid-cols-1 gap-2">
-          {(Object.keys(EXAM_MODULES) as ExamModuleType[]).map((mod) => {
-            const isSelected = mod === answerKeySelectedModule;
-            const info = EXAM_MODULES[mod];
-            return (
-              <button
-                key={mod}
-                onClick={() => {
-                  setAnswerKeyModule(mod);
-                  if (osdExamSets[0]) {
-                    setAnswerKeySerial(osdExamSets[0].serialNumber);
-                  }
-                }}
-                className={`rounded-lg py-2 text-center text-xs font-bold transition ${
-                  isSelected
-                    ? 'bg-blue-800 text-white shadow-xs ring-1 ring-blue-700'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                }`}
-              >
-                {lang === 'en' ? info.displayName : info.germanName}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Export Banner Card with PDF, DOCX, and Complete Booklet */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div>
-            <h4 className="text-xs font-bold text-blue-900 dark:text-blue-300">
-              {lang === 'en' ? 'Official A4 Solution Sheet' : 'Amtliche A4 Druckversion'}
-            </h4>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {lang === 'en'
-                ? 'Model dialogues, speaking rubrics & English translations'
-                : 'Musterdialoge, Bewertungsbogen & englische Übersetzungen'}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => {
-                setDialogScope('ANSWER_KEY');
-                setDialogTab('PREVIEW');
-                setShowDownloadModal(true);
-              }}
-              className="flex items-center gap-1.5 rounded-lg border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-bold text-purple-800 transition hover:bg-purple-100 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-300"
-            >
-              <Eye className="h-3.5 w-3.5 text-purple-700 dark:text-purple-400" />
-              <span>{lang === 'en' ? 'A4 Layout Preview' : 'Amtliche A4 Vorschau'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={busyFormat !== null}
-              onClick={() => handleSolutionExport('PDF')}
-              className="flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-60 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-            >
-              {busyFormat === 'PDF' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-red-600" />
-              ) : (
-                <Printer className="h-3.5 w-3.5 text-red-600" />
-              )}
-              <span>A4 PDF</span>
-            </button>
-            <button
-              type="button"
-              disabled={busyFormat !== null}
-              onClick={() => handleSolutionExport('DOCX')}
-              className="flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100 disabled:opacity-60 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
-            >
-              {busyFormat === 'DOCX' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-700" />
-              ) : (
-                <FileText className="h-3.5 w-3.5 text-blue-700" />
-              )}
-              <span>DOCX</span>
-            </button>
+        {/* Export Banner Card with Unified Exam Action Interface */}
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 className="text-xs font-bold text-blue-900 dark:text-blue-300">
+                {lang === 'en' ? 'Official A4 Solution Sheet' : 'Amtliche A4 Druckversion'}
+              </h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {lang === 'en'
+                  ? 'Model dialogues, speaking rubrics & English translations'
+                  : 'Musterdialoge, Bewertungsbogen & englische Übersetzungen'}
+              </p>
+            </div>
             <button
               onClick={() => setShowBatchModal(true)}
               className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-slate-950 transition hover:bg-amber-400 shadow-xs"
@@ -238,18 +213,33 @@ export const AnswerKeyScreen: React.FC = () => {
                   : `Stapel: Alle ${activeBankSets.length} Sätze`}
               </span>
             </button>
-            <button
-              onClick={() => {
-                setDialogScope('FULL_BOOKLET');
-                setDialogTab('OPTIONS');
-                setShowDownloadModal(true);
-              }}
-              className="flex items-center gap-1.5 rounded-lg bg-amber-500/20 border border-amber-400/60 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-500/30 dark:text-amber-300"
-            >
-              <BookOpen className="h-3.5 w-3.5 text-amber-600" />
-              <span>{lang === 'en' ? 'Full Booklet + Solutions' : 'Komplettheft + Lösungen'}</span>
-            </button>
           </div>
+
+          <ExamActionToolbar
+            exam={currentExam}
+            lang={lang}
+            busyKey={busyFormat ? `${currentExam.serialNumber}_${busyFormat}` : null}
+            solutionsLabel={lang === 'en' ? 'Solutions PDF' : 'Lösung PDF'}
+            onStartExam={() => startExam(currentExam, answerKeySelectedModule)}
+            onViewSolutions={() => handleSolutionExport('PDF')}
+            onOpenEditor={() => {
+              selectExam(currentExam);
+              navigateTo('EXAM_EDITOR');
+            }}
+            onDownloadPdf={() => handleSolutionExport('PDF')}
+            onDownloadDocx={() => handleSolutionExport('DOCX')}
+            onOpenPreview={() => {
+              setDialogScope('ANSWER_KEY');
+              setDialogTab('PREVIEW');
+              setShowDownloadModal(true);
+            }}
+            onOpenBooklet={() => {
+              setDialogScope('FULL_BOOKLET');
+              setDialogTab('OPTIONS');
+              setShowDownloadModal(true);
+            }}
+            className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-2"
+          />
         </div>
 
         {exportError && (
@@ -281,6 +271,7 @@ export const AnswerKeyScreen: React.FC = () => {
                 key={teil.teilNumber}
                 teil={teil}
                 lang={lang}
+                isA2={isA2}
                 showEnglish={showEnMap[teil.teilNumber] ?? true}
                 onToggleEnglish={() =>
                   setShowEnMap((prev) => ({
@@ -303,10 +294,10 @@ export const AnswerKeyScreen: React.FC = () => {
           {/* Official Examiner Scoring Rubric */}
           <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="border-b border-slate-200 bg-slate-100 px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-white">
-              BEWERTUNG SPRECHEN &middot; ÖSD ZERTIFIKAT A1 (75 PUNKTE)
+              BEWERTUNG SPRECHEN &middot; {spec.timing.examName.toUpperCase()} ({spec.timing.totalPoints} PUNKTE)
             </div>
             <div className="p-5 space-y-2 text-xs text-slate-800 dark:text-slate-200">
-              {SPRECHEN_RUBRIC_ROWS.map((row) => (
+              {spec.rubricRows.map((row) => (
                 <div
                   key={row.part}
                   className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1.5 last:border-b-0 dark:border-slate-800"
@@ -323,12 +314,12 @@ export const AnswerKeyScreen: React.FC = () => {
                 </div>
               ))}
               <div className="pt-2 font-mono text-xs font-bold text-slate-900 dark:text-white">
-                GESAMTERGEBNIS: [ &nbsp; / 75 Punkte ] &bull; BESTANDEN ab 45 Punkten
+                GESAMTERGEBNIS: [ &nbsp; / {spec.timing.totalPoints} Punkte ] &bull; BESTANDEN ab {spec.timing.passingPoints} Punkten
               </div>
             </div>
           </div>
 
-          <OsdAnswerSheetTipsCard />
+          <OsdAnswerSheetTipsCard isA2={isA2} />
         </div>
       </main>
 

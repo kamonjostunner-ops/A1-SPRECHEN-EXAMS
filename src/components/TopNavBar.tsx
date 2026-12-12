@@ -52,7 +52,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({ title, subtitle, showBack 
             <div className="flex items-center gap-2">
               <h1 className="text-base font-bold text-white sm:text-lg">{displayTitle}</h1>
               <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-950">
-                A1 CEFR
+                {selectedModule === 'OSD_A2_SPRECHEN' ? 'A2 CEFR' : 'A1 CEFR'}
               </span>
             </div>
             {displaySubtitle && (

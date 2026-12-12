@@ -7,14 +7,11 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useExam } from '../context/ExamContext';
-import {
-  SPRECHEN_OVERVIEW_ROWS,
-  SPRECHEN_RUBRIC_ROWS,
-  SPRECHEN_TIMING,
-} from '../data/sprechenSpec';
+import { getSprechenSpec } from '../data/sprechenSpec';
 import {
   ExamSet,
   ExportScope,
+  isA2ExamSet,
 } from '../types/exam';
 import {
   splitAnswerBlocksByPictures,
@@ -43,6 +40,13 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
   const [zoomScale, setZoomScale] = useState<number>(0.92);
   const [editModeActive, setEditModeActive] = useState<boolean>(true);
   const [activeEditingField, setActiveEditingField] = useState<string | null>(null);
+
+  const isA2 = isA2ExamSet(exam);
+  const spec = getSprechenSpec(isA2);
+  const levelTag = isA2 ? 'A2' : 'A1';
+  const taskPoints = isA2 ? 10 : 25;
+  const totalQuestionPages = exam.sprechenTeile.length + (activeModuleFilter === 'ALL' ? 1 : 0);
+  const pageOffset = activeModuleFilter === 'ALL' ? 1 : 0;
 
   // -------------------------------------------------------------
   // MUTATION HELPERS
@@ -251,6 +255,8 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                     ? 'FULL_BOOKLET'
                     : activeModuleFilter === 'ANSWERS'
                     ? 'ANSWER_KEY'
+                    : isA2
+                    ? 'OSD_A2_SPRECHEN'
                     : 'OSD_SPRECHEN'
                 )
               }
@@ -328,18 +334,18 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                     ösd
                   </div>
                   <div className="text-[7.2pt] text-slate-500 mt-0.5 tabular-nums">
-                    {SPRECHEN_TIMING.osdCode}
+                    {spec.timing.osdCode}
                   </div>
                 </div>
                 <div className="bg-slate-900 text-white px-5 py-1.5 text-[8.8pt] font-bold tracking-wide text-center">
-                  ÖSD Zertifikat A1 &middot; ÖSD SPRECHEN EXAMS
+                  {spec.timing.examName} &middot; {levelTag} ÖSD SPRECHEN EXAMS
                 </div>
                 <div className="text-right shrink-0">
                   <div className="text-[10pt] font-black text-slate-900 leading-tight">
-                    ÖSD ZERTIFIKAT A1
+                    {spec.timing.examName.toUpperCase()}
                   </div>
                   <div className="text-[7.2pt] font-bold text-teal-600 tracking-wider">
-                    ZERTIFIZIERT &middot; CEFR A1
+                    ZERTIFIZIERT &middot; CEFR {levelTag}
                   </div>
                 </div>
               </div>
@@ -354,11 +360,11 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 )}
               </div>
 
-              {/* 1. Compact Title Header Block with A1 Seal */}
+              {/* 1. Compact Title Header Block with Level Seal */}
               <div className="bg-slate-900 text-white px-4 py-3 mb-3.5 flex items-center justify-between gap-4">
                 <div>
                   <h1 className="text-[13.5pt] font-black tracking-wide text-white m-0">
-                    ÖSD ZERTIFIKAT A1 &middot; SPRECHEN
+                    {spec.timing.examName.toUpperCase()} &middot; SPRECHEN
                   </h1>
                   <div className="text-[8.6pt] font-bold text-amber-400 mt-1">
                     MODUL SPRECHEN (MÜNDLICHER AUSDRUCK) &middot;{' '}
@@ -372,7 +378,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                   </div>
                 </div>
                 <div className="border-2 border-amber-400 px-3.5 py-1.5 text-[12pt] font-black text-white shrink-0">
-                  A1
+                  {levelTag}
                 </div>
               </div>
 
@@ -469,7 +475,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                     Arbeitszeit
                   </div>
                   <div className="text-[8.2pt] font-bold text-slate-900 mt-0.5 tabular-nums">
-                    {SPRECHEN_TIMING.examDurationLabel} (Teil 1&ndash;3)
+                    {spec.timing.examDurationLabel} (Teil 1&ndash;{exam.sprechenTeile.length})
                   </div>
                 </div>
                 <div className="p-2 border-r border-slate-300">
@@ -477,7 +483,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                     Bewertung &amp; Ziel
                   </div>
                   <div className="text-[8.2pt] font-bold text-slate-900 mt-0.5 tabular-nums">
-                    {SPRECHEN_TIMING.totalPoints} Punkte (ab {SPRECHEN_TIMING.passingPoints} P. bestanden)
+                    {spec.timing.totalPoints} Punkte (ab {spec.timing.passingPoints} P. bestanden)
                   </div>
                 </div>
                 <div className="p-2">
@@ -497,10 +503,18 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 </div>
                 <ul className="p-2.5 pl-6 text-[8.2pt] leading-snug text-slate-800 space-y-1 list-disc m-0">
                   <li>
-                    <strong>Prüfungsablauf (ÖSD A1):</strong> Aufgabe 1 (Sich vorstellen — 4 Themen aus 6 wählen), Aufgabe 2 (Situationen beschreiben — 1 aus 3 Bildern), Aufgabe 3 (Miteinander sprechen — Alltagssituation).
+                    {isA2 ? (
+                      <>
+                        <strong>Prüfungsablauf (ÖSD A2):</strong> Aufgabe 1 (Über etwas sprechen / Sich vorstellen — 5 Themen aus 6 wählen + Fragen), Aufgabe 2 (Gemeinsam eine Aufgabe lösen — Planung im Dialog).
+                      </>
+                    ) : (
+                      <>
+                        <strong>Prüfungsablauf (ÖSD A1):</strong> Aufgabe 1 (Sich vorstellen — 4 Themen aus 6 wählen), Aufgabe 2 (Situationen beschreiben — 1 aus 3 Bildern), Aufgabe 3 (Miteinander sprechen — Alltagssituation).
+                      </>
+                    )}
                   </li>
                   <li>
-                    <strong>Vortragsweise:</strong> Sprechen Sie direkt, freundlich und in einfachen, klaren A1-Sätzen mit Ihrem Partner / Ihrer Partnerin.
+                    <strong>Vortragsweise:</strong> Sprechen Sie direkt, freundlich und in {isA2 ? 'zusammenhängenden A2-Sätzen' : 'einfachen, klaren A1-Sätzen'} mit Ihrem Partner / Ihrer Partnerin.
                   </li>
                   <li>
                     <strong>Reglement:</strong> Wörterbücher, Mobiltelefone, Smartwatches und sonstige Hilfsmittel sind nicht gestattet.
@@ -511,7 +525,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
               {/* 5. Compact Prüfungsübersicht Table */}
               <div className="border border-slate-300 bg-slate-50 p-2.5 mb-3.5">
                 <div className="text-[7.8pt] font-bold uppercase tracking-wide text-slate-900 mb-1.5">
-                  ÜBERSICHT DER SPRECHTEILE (A1):
+                  ÜBERSICHT DER SPRECHTEILE ({levelTag}):
                 </div>
                 <table className="w-full border-collapse text-[7.8pt]">
                   <thead>
@@ -524,7 +538,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {SPRECHEN_OVERVIEW_ROWS.map((row, idx) => (
+                    {spec.overviewRows.map((row, idx) => (
                       <tr key={idx} className="border-b border-slate-200 last:border-b-0">
                         <td className="py-1 px-2 font-bold text-slate-900">{row.part}</td>
                         <td className="py-1 px-2 text-slate-800">{row.taskFormat}</td>
@@ -550,10 +564,10 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
 
             <div className="mt-4 pt-2 border-t border-slate-300 flex justify-between text-[7.8pt] text-slate-500">
               <span>
-                {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                {spec.timing.versionCode} &middot; {exam.serialNumber}
               </span>
               <span className="italic">Aufgabenheft erst nach Aufforderung umblättern</span>
-              <span className="font-bold text-slate-700">Seite 1 &bull; Titelblatt</span>
+              <span className="font-bold text-slate-700">Seite 1 von {totalQuestionPages} &bull; Titelblatt</span>
             </div>
           </article>
           )}
@@ -583,18 +597,18 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                           ösd
                         </div>
                         <div className="text-[7.5pt] text-slate-500 mt-0.5 tabular-nums">
-                          {SPRECHEN_TIMING.osdCode}
+                          {spec.timing.osdCode}
                         </div>
                       </div>
                       <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
-                        ÖSD Zertifikat A1 &middot; ÖSD SPRECHEN EXAMS
+                        {spec.timing.examName} &middot; ÖSD SPRECHEN EXAMS
                       </div>
                       <div className="text-right shrink-0">
                         <div className="text-[10.5pt] font-black text-slate-900 leading-tight">
-                          ÖSD ZERTIFIKAT A1
+                          {spec.timing.examName.toUpperCase()}
                         </div>
                         <div className="text-[7.5pt] font-bold text-teal-600 tracking-wider">
-                          ZERTIFIZIERT &middot; CEFR A1
+                          ZERTIFIZIERT &middot; CEFR {levelTag}
                         </div>
                       </div>
                     </div>
@@ -627,7 +641,9 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                           Sprechen
                         </div>
                         <div className="text-[9pt] font-bold text-slate-800 tabular-nums">
-                          insgesamt ca. 10 Minuten, max. 25 Punkte
+                          {isA2
+                            ? 'insgesamt ca. 10 Minuten, max. 10 Punkte (insg. 20 P.)'
+                            : 'insgesamt ca. 10 Minuten, max. 25 Punkte'}
                         </div>
                       </div>
                     </div>
@@ -677,11 +693,11 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
 
                   <div className="pt-2 border-t border-slate-300 flex justify-between text-[8pt] text-slate-500">
                     <span>
-                      {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                      {spec.timing.versionCode} &middot; {exam.serialNumber}
                     </span>
                     <span className="italic">Aufgabe 1 &middot; Aufgabenbogen</span>
                     <span className="font-bold text-slate-700">
-                      Seite {activeModuleFilter === 'ALL' ? '2 von 4' : '1 von 3'} &bull; ÖSD Zertifikat A1
+                      Seite {1 + pageOffset} von {totalQuestionPages} &bull; {spec.timing.examName}
                     </span>
                   </div>
                 </article>
@@ -707,7 +723,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                           ösd
                         </div>
                         <div className="text-[7.5pt] text-slate-500 mt-0.5 tabular-nums">
-                          {SPRECHEN_TIMING.osdCode}
+                          {spec.timing.osdCode}
                         </div>
                       </div>
                       <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
@@ -715,15 +731,15 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                       </div>
                       <div className="text-right shrink-0">
                         <div className="text-[10.5pt] font-black text-slate-900 leading-tight">
-                          ÖSD ZERTIFIKAT A1
+                          {spec.timing.examName.toUpperCase()}
                         </div>
                         <div className="text-[7.5pt] font-bold text-teal-600 tracking-wider">
-                          ZERTIFIZIERT &middot; CEFR A1
+                          ZERTIFIZIERT &middot; CEFR {levelTag}
                         </div>
                       </div>
                     </div>
 
-                    {/* AUFGABE 2: ÜBER ETWAS SPRECHEN (SITUATIONEN BESCHREIBEN) */}
+                    {/* AUFGABE 2 */}
                     <section>
                       <div className="flex items-center justify-between border-[1.5px] border-solid border-slate-700 bg-slate-100/85 px-3 py-1.5">
                         <span className="text-[9.5pt] font-bold text-slate-950">
@@ -735,7 +751,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                           )}
                         </span>
                         <span className="text-[8.5pt] font-medium text-slate-600 tabular-nums">
-                          insgesamt 25 Punkte
+                          insgesamt {taskPoints} Punkte
                         </span>
                       </div>
                       <div className="pt-3">
@@ -747,14 +763,23 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                             { asTextArea: true, rows: 2 }
                           )}
                         </div>
-                        <ul className="space-y-0.5 list-disc pl-6 mb-4 text-[9pt] text-slate-900">
-                          {exam.sprechenTeile[1].bulletPoints.map((bp, bpIdx) => (
-                            <li key={bpIdx}>{bp}</li>
-                          ))}
-                        </ul>
+                        {exam.sprechenTeile[1].bulletPoints.length > 0 && (
+                          <ul className="space-y-0.5 list-disc pl-6 mb-4 text-[9pt] text-slate-900">
+                            {exam.sprechenTeile[1].bulletPoints.map((bp, bpIdx) => (
+                              <li key={bpIdx}>{bp}</li>
+                            ))}
+                          </ul>
+                        )}
 
-                        {/* PDF Page 11 2+1 Grid with Square Dark-Gray Corner Tabs & Rectangular 4:3 Photos */}
-                        {exam.sprechenTeile[1].images && exam.sprechenTeile[1].images.length > 0 && (
+                        {exam.sprechenTeile[1].images && exam.sprechenTeile[1].images.length === 1 ? (
+                          <div className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm">
+                            <img
+                              src={exam.sprechenTeile[1].images[0].imageUrl}
+                              alt={exam.sprechenTeile[1].images[0].label || 'Aufgabe 2 Planungstafel'}
+                              className="w-full max-h-[145mm] object-contain mx-auto rounded-lg"
+                            />
+                          </div>
+                        ) : exam.sprechenTeile[1].images && exam.sprechenTeile[1].images.length > 1 ? (
                           <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                             {exam.sprechenTeile[1].images.map((pic, pIdx) => (
                               <div key={pic.id}>
@@ -771,18 +796,18 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                               </div>
                             ))}
                           </div>
-                        )}
+                        ) : null}
                       </div>
                     </section>
                   </div>
 
                   <div className="pt-2 border-t border-slate-300 flex justify-between text-[8pt] text-slate-500">
                     <span>
-                      {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                      {spec.timing.versionCode} &middot; {exam.serialNumber}
                     </span>
                     <span className="italic">Aufgabe 2 &middot; Aufgabenbogen</span>
                     <span className="font-bold text-slate-700">
-                      Seite {activeModuleFilter === 'ALL' ? '3 von 4' : '2 von 3'} &bull; ÖSD Zertifikat A1
+                      Seite {2 + pageOffset} von {totalQuestionPages} &bull; {spec.timing.examName}
                     </span>
                   </div>
                 </article>
@@ -808,7 +833,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                           ösd
                         </div>
                         <div className="text-[7.5pt] text-slate-500 mt-0.5 tabular-nums">
-                          {SPRECHEN_TIMING.osdCode}
+                          {spec.timing.osdCode}
                         </div>
                       </div>
                       <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
@@ -816,10 +841,10 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                       </div>
                       <div className="text-right shrink-0">
                         <div className="text-[10.5pt] font-black text-slate-900 leading-tight">
-                          ÖSD ZERTIFIKAT A1
+                          {spec.timing.examName.toUpperCase()}
                         </div>
                         <div className="text-[7.5pt] font-bold text-teal-600 tracking-wider">
-                          ZERTIFIZIERT &middot; CEFR A1
+                          ZERTIFIZIERT &middot; CEFR {levelTag}
                         </div>
                       </div>
                     </div>
@@ -836,7 +861,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                           )}
                         </span>
                         <span className="text-[8.5pt] font-medium text-slate-600 tabular-nums">
-                          insgesamt 25 Punkte
+                          insgesamt {taskPoints} Punkte
                         </span>
                       </div>
                       <div className="pt-3">
@@ -872,11 +897,11 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
 
                   <div className="pt-2 border-t border-slate-300 flex justify-between text-[8pt] text-slate-500">
                     <span>
-                      {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                      {spec.timing.versionCode} &middot; {exam.serialNumber}
                     </span>
                     <span className="italic">Aufgabe 3 &middot; Aufgabenbogen (ohne Lösungen)</span>
                     <span className="font-bold text-slate-700">
-                      Seite {activeModuleFilter === 'ALL' ? '4 von 4' : '3 von 3'} &bull; ÖSD Zertifikat A1
+                      Seite {3 + pageOffset} von {totalQuestionPages} &bull; {spec.timing.examName}
                     </span>
                   </div>
                 </article>
@@ -904,7 +929,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                     ösd
                   </div>
                   <div className="text-[7.2pt] text-slate-500 mt-0.5 tabular-nums">
-                    {SPRECHEN_TIMING.osdCode}
+                    {spec.timing.osdCode}
                   </div>
                 </div>
                 <div className="bg-slate-900 text-white px-5 py-1.5 text-[9pt] font-bold tracking-wide text-center">
@@ -912,7 +937,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 </div>
                 <div className="text-right shrink-0">
                   <div className="text-[10pt] font-black text-slate-900 leading-tight">
-                    ÖSD ZERTIFIKAT A1
+                    {spec.timing.examName.toUpperCase()}
                   </div>
                   <div className="text-[7.2pt] font-bold text-teal-600 tracking-wider">
                     LÖSUNGSSCHLÜSSEL
@@ -932,7 +957,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                     <section key={teil.teilNumber} className="border border-slate-300 rounded-xl p-3.5 bg-white">
                       <div className="flex items-center justify-between border-[1.5px] border-solid border-slate-700 bg-slate-100/85 px-3 py-1.5 mb-3">
                         <span className="text-[9.2pt] font-bold text-slate-950">{teil.title}</span>
-                        <span className="text-[8pt] font-medium text-slate-600">Musterlösung · max. 25 P.</span>
+                        <span className="text-[8pt] font-medium text-slate-600">Musterlösung · max. {taskPoints} P.</span>
                       </div>
 
                       {isMultiImage && teil.images ? (
@@ -1021,10 +1046,10 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                 {/* OFFICIAL EXAMINER RUBRIC BOX (Strictly in separated Answers & Evaluation section) */}
                 <section className="border border-slate-400 rounded-xl bg-white overflow-hidden">
                   <div className="border-b-[1.5px] border-solid border-slate-700 bg-slate-100 px-3.5 py-2 text-[8.8pt] font-bold text-slate-950">
-                    BEWERTUNG SPRECHEN &middot; NUR FÜR DIE PRÜFUNGSKOMMISSION (75 PUNKTE):
+                    BEWERTUNG SPRECHEN &middot; NUR FÜR DIE PRÜFUNGSKOMMISSION ({spec.timing.totalPoints} PUNKTE):
                   </div>
                   <div className="p-3.5 text-[8.5pt] text-slate-800 space-y-1">
-                    {SPRECHEN_RUBRIC_ROWS.map((row, idx) => (
+                    {spec.rubricRows.map((row, idx) => (
                       <div key={idx} className="flex items-center justify-between gap-2">
                         <div>
                           <strong className="text-slate-900">{row.part}:</strong>{' '}
@@ -1036,7 +1061,7 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
                       </div>
                     ))}
                     <div className="border-t border-slate-300 pt-2 mt-2 font-bold text-slate-900 font-mono text-[8.5pt]">
-                      GESAMTERGEBNIS: [ &nbsp; &nbsp; / 75 Punkte] &nbsp;&nbsp; STATUS: [ &nbsp; ] BESTANDEN (ab 45 P.) &nbsp; [ &nbsp; ] NICHT BESTANDEN
+                      GESAMTERGEBNIS: [ &nbsp; &nbsp; / {spec.timing.totalPoints} Punkte] &nbsp;&nbsp; STATUS: [ &nbsp; ] BESTANDEN (ab {spec.timing.passingPoints} P.) &nbsp; [ &nbsp; ] NICHT BESTANDEN
                     </div>
                     <div className="pt-1 text-[8pt] text-slate-600">
                       Prüfer/-in 1: _________________________ &nbsp;&nbsp; Prüfer/-in 2: _________________________ &nbsp;&nbsp; Datum: ____________
@@ -1047,10 +1072,10 @@ export const A4LiveExamEditor: React.FC<A4LiveExamEditorProps> = ({
 
               <div className="mt-6 pt-2 border-t border-slate-300 flex justify-between text-[8pt] text-slate-500">
                 <span>
-                  {SPRECHEN_TIMING.versionCode} &middot; {exam.serialNumber}
+                  {spec.timing.versionCode} &middot; {exam.serialNumber}
                 </span>
                 <span className="italic">Getrennter Lösungs- &amp; Bewertungsbogen</span>
-                <span className="font-bold text-slate-700">Lösungen &bull; ÖSD Zertifikat A1</span>
+                <span className="font-bold text-slate-700">Lösungen &bull; {spec.timing.examName}</span>
               </div>
             </article>
           )}

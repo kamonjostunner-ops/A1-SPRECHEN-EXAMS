@@ -23,8 +23,9 @@ import {
 import { BatchModuleDownloadDialog } from './BatchModuleDownloadDialog';
 import { useExam } from '../context/ExamContext';
 import { AppStrings } from '../data/appStrings';
+import { getSprechenSpec } from '../data/sprechenSpec';
 import { ExamExportManager } from '../services/exportManager';
-import { DownloadResult, ExamModuleType, ExamSet, ExportScope } from '../types/exam';
+import { DownloadResult, ExamModuleType, ExamSet, ExportScope, isA2ExamSet } from '../types/exam';
 
 interface DownloadExamDialogProps {
   examSet: ExamSet;
@@ -43,6 +44,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
 }) => {
   const {
     osdExamSets,
+    osdA2ExamSets,
     settings,
     updateSettings,
     candidateDetails,
@@ -55,8 +57,15 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
     downloadHtml,
   } = useExam();
   const lang = settings.appLanguage;
+  const isA2 = isA2ExamSet(examSet);
+  const examModType: ExamModuleType = isA2 ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN';
+  const spec = getSprechenSpec(isA2);
+  const normalizedInitialScope: ExportScope =
+    initialScope === 'OSD_SPRECHEN' || initialScope === 'OSD_A2_SPRECHEN'
+      ? examModType
+      : initialScope;
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [selectedScope, setSelectedScope] = useState<ExportScope>(initialScope);
+  const [selectedScope, setSelectedScope] = useState<ExportScope>(normalizedInitialScope);
   const [activeTab, setActiveTab] = useState<'OPTIONS' | 'PREVIEW'>(initialTab);
   const [previewZoom, setPreviewZoom] = useState<number>(1.0);
   const [includeAnswers, setIncludeAnswers] = useState<boolean>(settings.includeAnswerKeyInExport);
@@ -85,11 +94,11 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setSelectedScope(initialScope);
+      setSelectedScope(normalizedInitialScope);
       setActiveTab(initialTab);
       setIncludeAnswers(settings.includeAnswerKeyInExport);
     }
-  }, [isOpen, initialScope, initialTab, settings.includeAnswerKeyInExport]);
+  }, [isOpen, normalizedInitialScope, initialTab, settings.includeAnswerKeyInExport]);
 
   useEffect(() => {
     applyIframeZoom();
@@ -146,8 +155,12 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-slate-950 uppercase tracking-widest">
-                  A1 ZERTIFIKAT PRÜFUNG
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase tracking-widest ${
+                    isA2 ? 'bg-cyan-400 text-slate-950' : 'bg-amber-500 text-slate-950'
+                  }`}
+                >
+                  {isA2 ? 'A2 ZERTIFIKAT PRÜFUNG' : 'A1 ZERTIFIKAT PRÜFUNG'}
                 </span>
                 <h3 className="text-sm font-bold sm:text-base">
                   {lang === 'en'
@@ -285,20 +298,16 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                   <span className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
                     {lang === 'en'
                       ? includeAnswers
-                        ? 'Speaking Tasks (Teil 1–3) + Solutions Appendix'
-                        : 'Complete Speaking Tasks (Teil 1–3) — Student Copy'
+                        ? `Speaking Tasks (Teil 1–${examSet.sprechenTeile.length}) + Solutions Appendix`
+                        : `Complete Speaking Tasks (Teil 1–${examSet.sprechenTeile.length}) — Student Copy`
                       : includeAnswers
-                      ? 'Sprechen-Aufgabenheft (Teil 1–3) + Lösungen'
-                      : 'Komplettes Sprechen-Aufgabenheft (Teil 1–3) — Schülerexemplar'}
+                      ? `Sprechen-Aufgabenheft (Teil 1–${examSet.sprechenTeile.length}) + Lösungen`
+                      : `Komplettes Sprechen-Aufgabenheft (Teil 1–${examSet.sprechenTeile.length}) — Schülerexemplar`}
                   </span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (selectedScope === 'FULL_BOOKLET') {
-                      setSelectedScope('OSD_SPRECHEN');
-                    }
-                  }}
+                  onClick={() => setSelectedScope(examModType)}
                   className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
                     !isFullBooklet
                       ? 'border-blue-600 bg-blue-50/70 shadow-xs ring-1 ring-blue-600 dark:border-blue-500 dark:bg-blue-950/40'
@@ -312,7 +321,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                     </span>
                   </div>
                   <span className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
-                    ÖSD SPRECHEN EXAMS
+                    {isA2 ? 'A2 ÖSD SPRECHEN EXAMS' : 'A1 ÖSD SPRECHEN EXAMS'}
                   </span>
                 </button>
               </div>
@@ -321,7 +330,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
             {/* Sub-selector for single module */}
             {!isFullBooklet && (
               <div className="grid grid-cols-1 gap-1.5 pt-1">
-                {(['OSD_SPRECHEN'] as ExamModuleType[]).map((mod) => {
+                {([examModType] as ExamModuleType[]).map((mod) => {
                   const isModSelected = selectedScope === mod;
                   return (
                     <button
@@ -334,7 +343,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                           : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
-                      ÖSD SPRECHEN EXAMS
+                      {isA2 ? 'A2 ÖSD SPRECHEN EXAMS' : 'A1 ÖSD SPRECHEN EXAMS'}
                     </button>
                   );
                 })}
@@ -348,8 +357,8 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                   <ShieldCheck className="h-4 w-4 text-blue-700 dark:text-blue-400" />
                   <span>
                     {lang === 'en'
-                      ? 'Authentic ÖSD A1 Examination Standard'
-                      : 'Amtlicher ÖSD A1 Prüfungslayout-Standard'}
+                      ? `Authentic ÖSD ${isA2 ? 'A2' : 'A1'} Examination Standard`
+                      : `Amtlicher ÖSD ${isA2 ? 'A2' : 'A1'} Prüfungslayout-Standard`}
                   </span>
                 </div>
                 <button
@@ -363,11 +372,13 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
               <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px] text-slate-700 dark:text-slate-300">
                 <div className="flex items-center gap-1">
                   <span className="text-emerald-600 font-bold">✓</span>
-                  <span>ÖSD A1 Sprechen (Aufgabe 1–3)</span>
+                  <span>
+                    ÖSD {isA2 ? 'A2' : 'A1'} Sprechen (Aufgabe 1–{examSet.sprechenTeile.length})
+                  </span>
                 </div>
                 <div className="flex items-center gap-1">
                   <span className="text-emerald-600 font-bold">✓</span>
-                  <span>Aufgabenkarten, Bilder &amp; 75-P.-Schema</span>
+                  <span>Aufgabenkarten, Bilder &amp; {spec.timing.totalPoints}-P.-Schema</span>
                 </div>
                 <div className="flex items-center gap-1">
                   <span className="text-emerald-600 font-bold">✓</span>
@@ -401,8 +412,8 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                 <span className="text-[11px] text-slate-600 dark:text-slate-400">
                   {includeAnswers
                     ? lang === 'en'
-                      ? 'Question pages stay answer-free; bilingual solutions, phrases, 75-pt rubric & tips start on a new page.'
-                      : 'Aufgabenbögen bleiben ohne Antworten; Lösungen, Redemittel, 75-P.-Schema & Tipps folgen auf einer neuen Seite.'
+                      ? `Question pages stay answer-free; bilingual solutions, phrases, ${spec.timing.totalPoints}-pt rubric & tips start on a new page.`
+                      : `Aufgabenbögen bleiben ohne Antworten; Lösungen, Redemittel, ${spec.timing.totalPoints}-P.-Schema & Tipps folgen auf einer neuen Seite.`
                     : lang === 'en'
                     ? 'Student-only exam sheets without solution pages (use the separate section below for keys).'
                     : 'Nur Prüfungsbögen ohne Lösungsanhang (Schlüssel unten separat laden).'}
@@ -471,8 +482,8 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">
                         {lang === 'en'
-                          ? 'Model dialogues, English translations & BEWERTUNG SPRECHEN (75 pt)'
-                          : 'Musterdialoge, Übersetzungen & BEWERTUNG SPRECHEN (75 P.)'}
+                          ? `Model dialogues, English translations & BEWERTUNG SPRECHEN (${spec.timing.totalPoints} pt)`
+                          : `Musterdialoge, Übersetzungen & BEWERTUNG SPRECHEN (${spec.timing.totalPoints} P.)`}
                       </p>
                     </div>
                   </div>
@@ -662,10 +673,11 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                     <div>
                       <span className="font-bold text-xs text-amber-950 dark:text-amber-200">
                         {(() => {
-                          const count = osdExamSets.length;
+                          const count = isA2 ? osdA2ExamSets.length : osdExamSets.length;
+                          const lvl = isA2 ? 'A2' : 'A1';
                           return lang === 'en'
-                            ? `Download all ${count} exams as a batch?`
-                            : `Alle ${count} Prüfungen im Stapel herunterladen?`;
+                            ? `Download all ${count} ${lvl} exams as a batch?`
+                            : `Alle ${count} ${lvl}-Prüfungen im Stapel herunterladen?`;
                         })()}
                       </span>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -709,7 +721,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                 >
                   {lang === 'en' ? 'Complete Booklet' : 'Komplettheft'}
                 </button>
-                {(['OSD_SPRECHEN'] as ExamModuleType[]).map((mod) => (
+                {([examModType] as ExamModuleType[]).map((mod) => (
                   <button
                     key={mod}
                     type="button"
@@ -720,7 +732,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
-                    ÖSD SPRECHEN
+                    {isA2 ? 'A2 ÖSD SPRECHEN' : 'A1 ÖSD SPRECHEN'}
                   </button>
                 ))}
                 <button
@@ -863,7 +875,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
                 <iframe
                   ref={previewIframeRef}
                   onLoad={applyIframeZoom}
-                  title="Authentic ÖSD A1 Exam Preview"
+                  title={`Authentic ÖSD ${isA2 ? 'A2' : 'A1'} Exam Preview`}
                   srcDoc={previewHtml}
                   className="w-full h-full border-0 bg-white"
                   sandbox="allow-same-origin allow-scripts"
@@ -877,7 +889,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
         <div className="flex items-center justify-between border-t border-slate-100 p-3 sm:px-5 dark:border-slate-800 shrink-0 bg-slate-50 dark:bg-slate-900/80">
           <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
             <span className="font-semibold text-slate-700 dark:text-slate-300">Norm:</span>
-            <span>ÖSD Zertifikat A1</span>
+            <span>{spec.timing.examName}</span>
           </div>
           <button
             type="button"
@@ -891,7 +903,7 @@ export const DownloadExamDialog: React.FC<DownloadExamDialogProps> = ({
 
       {showBatchModal && (
         <BatchModuleDownloadDialog
-          initialModule={selectedScope}
+          initialModule={selectedScope === 'FULL_BOOKLET' ? examModType : selectedScope}
           isOpen={showBatchModal}
           onClose={() => setShowBatchModal(false)}
         />

@@ -1,11 +1,12 @@
 import { jsPDF } from 'jspdf';
+import { getSprechenSpec } from '../data/sprechenSpec';
 import {
-  OSD_ANSWER_KEY_TIPS_EN,
-  SPRECHEN_OVERVIEW_ROWS,
-  SPRECHEN_RUBRIC_ROWS,
-  SPRECHEN_TIMING,
-} from '../data/sprechenSpec';
-import { AppExamSettings, CandidateDetails, ExamSet, ExportScope } from '../types/exam';
+  AppExamSettings,
+  CandidateDetails,
+  ExamSet,
+  ExportScope,
+  isA2ExamSet,
+} from '../types/exam';
 import {
   pairDialogueLines,
   pairPictureQuestionAnswers,
@@ -61,8 +62,10 @@ export class PdfGenerator {
     doc: jsPDF,
     moduleTitle: string,
     formCode: string,
-    breadcrumbText: string
+    breadcrumbText: string,
+    isA2: boolean = false
   ): number {
+    const level = isA2 ? 'A2' : 'A1';
     this.drawCornerMarks(doc);
 
     // Left: ösd wordmark + form code
@@ -86,20 +89,20 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.2);
     doc.setTextColor(255, 255, 255);
-    doc.text(`ÖSD Zertifikat A1 · ${moduleTitle}`, barX + barW / 2, barY + 5.4, {
+    doc.text(`ÖSD Zertifikat ${level} · ${moduleTitle}`, barX + barW / 2, barY + 5.4, {
       align: 'center',
     });
 
-    // Right: ÖSD ZERTIFIKAT A1 + ZERTIFIZIERT · CEFR A1
+    // Right: ÖSD ZERTIFIKAT A1/A2 + ZERTIFIZIERT · CEFR A1/A2
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.setTextColor(15, 23, 42);
-    doc.text('ÖSD ZERTIFIKAT A1', this.MARGIN_RIGHT, 18.2, { align: 'right' });
+    doc.text(`ÖSD ZERTIFIKAT ${level}`, this.MARGIN_RIGHT, 18.2, { align: 'right' });
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
     doc.setTextColor(13, 148, 136); // #0D9488
-    doc.text('ZERTIFIZIERT · CEFR A1', this.MARGIN_RIGHT, 22.2, { align: 'right' });
+    doc.text(`ZERTIFIZIERT · CEFR ${level}`, this.MARGIN_RIGHT, 22.2, { align: 'right' });
 
     // Full hairline divider
     doc.setDrawColor(15, 23, 42);
@@ -115,8 +118,13 @@ export class PdfGenerator {
     return 33.5;
   }
 
-  private static drawOsdSprechenMasthead(doc: jsPDF, breadcrumbText: string): number {
-    return this.drawOsdMasthead(doc, 'Modul Sprechen', SPRECHEN_TIMING.osdCode, breadcrumbText);
+  private static drawOsdSprechenMasthead(
+    doc: jsPDF,
+    breadcrumbText: string,
+    isA2: boolean = false
+  ): number {
+    const spec = getSprechenSpec(isA2);
+    return this.drawOsdMasthead(doc, 'Modul Sprechen', spec.timing.osdCode, breadcrumbText, isA2);
   }
 
   /**
@@ -244,7 +252,8 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(148, 163, 184);
-    doc.text(`ÖSD Zertifikat A1 • ${serial}`, this.MARGIN_LEFT, 292);
+    const certLevel = /OSD-A2-/i.test(serial) ? 'A2' : 'A1';
+    doc.text(`ÖSD Zertifikat ${certLevel} • ${serial}`, this.MARGIN_LEFT, 292);
     doc.text(`Seite ${pageNum} von ${totalPages}`, this.MARGIN_RIGHT - 18, 292);
   }
 
@@ -385,23 +394,28 @@ export class PdfGenerator {
     footerMap?: Map<number, OsdFooterMeta>,
     candidateDetails?: CandidateDetails
   ): void {
+    const isA2 = isA2ExamSet(exam);
+    const spec = getSprechenSpec(isA2);
     const scopeModuleLabel =
-      scope === 'OSD_SPRECHEN'
-        ? 'ÖSD ZERTIFIKAT A1 — MODUL SPRECHEN'
+      scope === 'OSD_SPRECHEN' || scope === 'OSD_A2_SPRECHEN'
+        ? `ÖSD ZERTIFIKAT ${spec.level} — MODUL SPRECHEN`
         : 'MODUL SPRECHEN (MÜNDLICHER AUSDRUCK)';
     const scopeShort =
-      scope === 'OSD_SPRECHEN' ? 'ÖSD Sprechen' : 'Modul Sprechen';
-    const formCode = SPRECHEN_TIMING.osdCode;
-    const versionCode = SPRECHEN_TIMING.versionCode;
+      scope === 'OSD_SPRECHEN' || scope === 'OSD_A2_SPRECHEN'
+        ? 'ÖSD Sprechen'
+        : 'Modul Sprechen';
+    const formCode = spec.timing.osdCode;
+    const versionCode = spec.timing.versionCode;
 
     let y = this.drawOsdMasthead(
       doc,
       scopeShort,
       formCode,
-      `TITELBLATT & PRÜFUNGSÜBERSICHT · SATZ ${setIndex} · ${exam.serialNumber}`
+      `TITELBLATT & PRÜFUNGSÜBERSICHT · SATZ ${setIndex} · ${exam.serialNumber}`,
+      isA2
     );
 
-    // 1. Minimalistic Title Header Block with compact A1 badge
+    // 1. Minimalistic Title Header Block with compact A1/A2 badge
     const titleH = 17;
     doc.setFillColor(15, 23, 42);
     doc.rect(this.MARGIN_LEFT, y, this.USABLE_WIDTH, titleH, 'F');
@@ -409,9 +423,9 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(255, 255, 255);
-    doc.text('ÖSD ZERTIFIKAT A1 — SPRECHEN', this.MARGIN_LEFT + 5, y + 6.8);
+    doc.text(`ÖSD ZERTIFIKAT ${spec.level} — SPRECHEN`, this.MARGIN_LEFT + 5, y + 6.8);
 
-    // Compact right A1 seal box geometry
+    // Compact right A1/A2 seal box geometry
     const badgeW = 19;
     const badgeH = 11.4;
     const badgeX = this.MARGIN_RIGHT - badgeW - 3.5;
@@ -425,14 +439,14 @@ export class PdfGenerator {
     const metaLines = doc.splitTextToSize(rawMetaLine, metaMaxW);
     doc.text(metaLines[0] || rawMetaLine, this.MARGIN_LEFT + 5, y + 12.8);
 
-    // Compact right A1 seal box
+    // Compact right level seal box
     doc.setDrawColor(245, 158, 11);
     doc.setLineWidth(0.45);
     doc.rect(badgeX, badgeY, badgeW, badgeH);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(255, 255, 255);
-    doc.text('A1', badgeX + badgeW / 2, badgeY + 7.6, { align: 'center' });
+    doc.text(spec.level, badgeX + badgeW / 2, badgeY + 7.6, { align: 'center' });
     y += titleH + 4;
 
     // 2. Compact Candidate Details Box (Teilnehmerdaten)
@@ -550,11 +564,13 @@ export class PdfGenerator {
     const summaryCols = [
       {
         label: 'ARBEITSZEIT',
-        val: `insgesamt ca. ${SPRECHEN_TIMING.examMinutes} Minuten (Aufgabe 1–3)`,
+        val: isA2
+          ? 'ca. 10 Min. (+ 10 Min. Vorb.)'
+          : `insgesamt ca. ${spec.timing.examMinutes} Minuten (Aufgabe 1–3)`,
       },
       {
         label: 'BEWERTUNG & ZIEL',
-        val: `${SPRECHEN_TIMING.totalPoints} Punkte (ab ${SPRECHEN_TIMING.passingPoints} P. bestanden)`,
+        val: `${spec.timing.totalPoints} Punkte (ab ${spec.timing.passingPoints} P. bestanden)`,
       },
       {
         label: 'HILFSMITTEL',
@@ -583,11 +599,17 @@ export class PdfGenerator {
     doc.text('WICHTIGE PRÜFUNGSHINWEISE:', this.MARGIN_LEFT + 3.5, y + 4.3);
     let regY = y + 10.5;
 
-    const conciseRules = [
-      'Prüfungsformat ÖSD A1: Aufgabe 1 (Sich vorstellen — 4 Themen aus 6 wählen), Aufgabe 2 (Situationen beschreiben — 1 aus 3 Bildern), Aufgabe 3 (Miteinander sprechen — Alltagssituation).',
-      'Vortragsweise: Sprechen Sie freundlich, deutlich und in vollständigen, einfachen A1-Sätzen mit Ihrer Gesprächspartnerin / Ihrem Gesprächspartner.',
-      'Reglement: Wörterbücher, Mobiltelefone, Smartwatches und sonstige elektronische Geräte sind nicht gestattet.',
-    ];
+    const conciseRules = isA2
+      ? [
+          'Prüfungsformat ÖSD A2: Aufgabe 1 (Sich vorstellen — 5 aus 6 Themenblasen & Nachfragen), Aufgabe 2 (Gemeinsam eine Aufgabe lösen — 10 Min. Vorbereitungszeit).',
+          'Vortragsweise: Sprechen Sie zusammenhängend in ganzen A2-Sätzen, begründen Sie Vorschläge („weil“, „dass“, „wenn“) und reagieren Sie auf Ihre Partnerin / Ihren Partner.',
+          'Reglement: Wörterbücher, Mobiltelefone, Smartwatches und sonstige elektronische Geräte sind nicht gestattet.',
+        ]
+      : [
+          'Prüfungsformat ÖSD A1: Aufgabe 1 (Sich vorstellen — 4 Themen aus 6 wählen), Aufgabe 2 (Situationen beschreiben — 1 aus 3 Bildern), Aufgabe 3 (Miteinander sprechen — Alltagssituation).',
+          'Vortragsweise: Sprechen Sie freundlich, deutlich und in vollständigen, einfachen A1-Sätzen mit Ihrer Gesprächspartnerin / Ihrem Gesprächspartner.',
+          'Reglement: Wörterbücher, Mobiltelefone, Smartwatches und sonstige elektronische Geräte sind nicht gestattet.',
+        ];
 
     conciseRules.forEach((rule) => {
       const lines = doc.splitTextToSize(`• ${rule}`, this.USABLE_WIDTH - 8);
@@ -603,7 +625,7 @@ export class PdfGenerator {
     y = regY + 5.2;
 
     // 5. Compact Prüfungsübersicht Table
-    const overviewRows = SPRECHEN_OVERVIEW_ROWS.map((r) => ({
+    const overviewRows = spec.overviewRows.map((r) => ({
       part: r.part,
       format: r.taskFormat,
       detail: r.focus,
@@ -613,7 +635,7 @@ export class PdfGenerator {
 
     const ovStartY = y;
     const ovHeadH = 6.2;
-    const ovRowH = overviewRows.length > 5 ? 5.6 : 6.6;
+    const ovRowH = isA2 ? 9.2 : overviewRows.length > 5 ? 5.6 : 6.6;
     const ovTotalH = 8.5 + ovHeadH + overviewRows.length * ovRowH + 2.5;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(203, 213, 225);
@@ -624,9 +646,9 @@ export class PdfGenerator {
     doc.setFontSize(7.8);
     doc.setTextColor(15, 23, 42);
     doc.text(
-      scope === 'OSD_SPRECHEN'
-        ? 'ÜBERSICHT ÖSD SPRECHEN EXAMS (A1):'
-        : 'ÜBERSICHT DER SPRECHTEILE (A1):',
+      scope === 'OSD_SPRECHEN' || scope === 'OSD_A2_SPRECHEN'
+        ? `ÜBERSICHT ÖSD SPRECHEN EXAMS (${spec.level}):`
+        : `ÜBERSICHT DER SPRECHTEILE (${spec.level}):`,
       this.MARGIN_LEFT + 3.5,
       ovStartY + 5.5
     );
@@ -639,9 +661,9 @@ export class PdfGenerator {
 
     const ovCols = [
       this.MARGIN_LEFT + 5.5,
-      this.MARGIN_LEFT + 36,
+      this.MARGIN_LEFT + 33,
       this.MARGIN_LEFT + 92,
-      this.MARGIN_LEFT + 144,
+      this.MARGIN_LEFT + 148,
       this.MARGIN_RIGHT - 5.5,
     ];
     doc.setFont('helvetica', 'bold');
@@ -661,9 +683,12 @@ export class PdfGenerator {
       doc.text(row.part, ovCols[0], ry + 4.2);
 
       doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.9);
       doc.setTextColor(30, 41, 59);
-      doc.text(row.format, ovCols[1], ry + 4.2);
-      doc.text(row.detail, ovCols[2], ry + 4.2);
+      const formatLines = doc.splitTextToSize(row.format, 55);
+      const detailLines = doc.splitTextToSize(row.detail, 53);
+      doc.text(formatLines.slice(0, 2), ovCols[1], ry + 4.0);
+      doc.text(detailLines.slice(0, 2), ovCols[2], ry + 4.0);
       doc.text(row.duration, ovCols[3], ry + 4.2);
 
       doc.setFont('helvetica', 'bold');
@@ -728,10 +753,13 @@ export class PdfGenerator {
     footerMap?: Map<number, OsdFooterMeta>,
     candidateDetails?: CandidateDetails
   ): void {
+    const isA2 = isA2ExamSet(exam);
+    const spec = getSprechenSpec(isA2);
+
     const recordFooter = (centerNote: string) => {
       if (footerMap) {
         footerMap.set(doc.getNumberOfPages(), {
-          versionCode: SPRECHEN_TIMING.versionCode,
+          versionCode: spec.timing.versionCode,
           serial: exam.serialNumber,
           centerNote,
         });
@@ -744,16 +772,19 @@ export class PdfGenerator {
     const teil1 = exam.sprechenTeile[0];
     let y = this.drawOsdSprechenMasthead(
       doc,
-      `${(teil1?.title || 'AUFGABE 1 | ÜBER ETWAS SPRECHEN (SICH VORSTELLEN)').toUpperCase()} · ${exam.serialNumber}`
+      `${(teil1?.title || 'AUFGABE 1 | ÜBER ETWAS SPRECHEN (SICH VORSTELLEN)').toUpperCase()} · ${exam.serialNumber}`,
+      isA2
     );
 
-    // Authentic PDF Gray Pill Strip + Mouth Icon + Name Line + "Sprechen" Row
+    // Authentic PDF Gray Pill Strip + Mouth Icon + "Sprechen" Row
     y = this.drawSprechenCandidateStrip(
       doc,
       y,
       exam,
       candidateDetails,
-      'insgesamt ca. 10 Minuten, max. 25 Punkte'
+      isA2
+        ? 'insgesamt ca. 10 Minuten, max. 20 Punkte'
+        : 'insgesamt ca. 10 Minuten, max. 25 Punkte'
     );
 
     if (teil1) {
@@ -794,30 +825,38 @@ export class PdfGenerator {
     recordFooter('Aufgabe 1 · Aufgabenbogen');
 
     // =========================================================================
-    // SPRECHEN PAGE 3: AUFGABE 2 — ÜBER ETWAS SPRECHEN (SITUATIONEN BESCHREIBEN)
+    // SPRECHEN PAGE 3: AUFGABE 2
     // =========================================================================
     const teil2 = exam.sprechenTeile[1];
     doc.addPage();
     y = this.drawOsdSprechenMasthead(
       doc,
-      `${(teil2?.title || 'AUFGABE 2 | SITUATIONEN BESCHREIBEN').toUpperCase()} · ${exam.serialNumber}`
+      `${(teil2?.title || 'AUFGABE 2').toUpperCase()} · ${exam.serialNumber}`,
+      isA2
     );
 
     if (teil2) {
-      y = this.drawDottedAufgabeBanner(doc, y, teil2.title, 'insgesamt 25 Punkte') + 6;
+      y =
+        this.drawDottedAufgabeBanner(
+          doc,
+          y,
+          teil2.title,
+          `insgesamt ${spec.perTaskMaxPoints} Punkte`
+        ) + 6;
       y = this.drawSituationProse(doc, this.MARGIN_LEFT, y, this.USABLE_WIDTH, teil2.instruction) + 3;
 
-      // 4 Bullet Questions (exact PDF Page 11 layout)
-      teil2.bulletPoints.forEach((bp) => {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9.2);
-        doc.setTextColor(15, 23, 42);
-        doc.text(`•  ${bp}`, this.MARGIN_LEFT + 6, y);
-        y += 5.0;
-      });
-      y += 4;
+      // Bullet guidance points (when present; for A2 single planning board, keep compact)
+      if (!isA2 && teil2.bulletPoints.length > 0) {
+        teil2.bulletPoints.forEach((bp) => {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(9.2);
+          doc.setTextColor(15, 23, 42);
+          doc.text(`•  ${bp}`, this.MARGIN_LEFT + 6, y);
+          y += 5.0;
+        });
+        y += 4;
+      }
 
-      // PDF Page 11 2+1 Grid with Square Dark-Gray Corner Tabs & Zero Spoiler Captions
       const pics =
         teil2.images && teil2.images.length > 0
           ? teil2.images
@@ -827,64 +866,102 @@ export class PdfGenerator {
               { id: 'b3', number: 3, label: 'Bild 3', imageUrl: OSD_ASSET_PATHS.aufgabe2Bild3 },
             ];
 
-      const colGap = 10;
-      const rowGap = 7;
-      const cardW = (this.USABLE_WIDTH - colGap) / 2;
-      const tabSize = 6.2;
-      const imgFrameH = 60;
-
-      pics.slice(0, 3).forEach((pic, pIdx) => {
-        const col = pIdx % 2;
-        const row = Math.floor(pIdx / 2);
-        const px = this.MARGIN_LEFT + col * (cardW + colGap);
-        const py = y + row * (tabSize + imgFrameH + rowGap);
-
-        // Dark-gray square corner number tab flush above top-left corner
-        doc.setFillColor(82, 82, 82);
-        doc.rect(px, py, tabSize, tabSize, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9);
-        doc.setTextColor(255, 255, 255);
-        doc.text(String(pic.number || pIdx + 1), px + tabSize / 2, py + 4.4, {
-          align: 'center',
-        });
-
-        // Clean rectangular rounded image frame matching natural 4:3 proportions
-        const frameTop = py + tabSize;
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(148, 163, 184);
-        doc.setLineWidth(0.35);
-        doc.roundedRect(px, frameTop, cardW, imgFrameH, 2.5, 2.5, 'FD');
-        this.drawFittedImage(
+      if (pics.length === 1) {
+        // Single full-width collaborative A2 planning grid visual
+        y += 2;
+        const frameY = y;
+        const drawnH = this.drawFittedImage(
           doc,
-          pic.imageUrl,
-          px + 1,
-          frameTop + 1,
-          cardW - 2,
-          imgFrameH - 2,
-          true,
+          pics[0].imageUrl,
+          this.MARGIN_LEFT + 4,
+          frameY + 4,
+          this.USABLE_WIDTH - 8,
+          148,
           true
         );
-      });
+        if (drawnH > 0) {
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.35);
+          doc.roundedRect(this.MARGIN_LEFT, frameY, this.USABLE_WIDTH, drawnH + 8, 3.5, 3.5, 'S');
+          y = frameY + drawnH + 14;
+        }
+        if (isA2) {
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(8.8);
+          doc.setTextColor(51, 65, 85);
+          doc.text(
+            'Bereiten Sie sich auf das Gespräch vor, Sie haben 10 Minuten Zeit.',
+            this.MARGIN_LEFT,
+            Math.min(y, 272)
+          );
+        }
+      } else {
+        // A1 2+1 Grid with Square Dark-Gray Corner Tabs & Zero Spoiler Captions
+        const colGap = 10;
+        const rowGap = 7;
+        const cardW = (this.USABLE_WIDTH - colGap) / 2;
+        const tabSize = 6.2;
+        const imgFrameH = 60;
 
-      const gridBottomY = y + Math.ceil(Math.min(3, pics.length) / 2) * (tabSize + imgFrameH + rowGap);
-      y = gridBottomY + 2;
+        pics.slice(0, 3).forEach((pic, pIdx) => {
+          const col = pIdx % 2;
+          const row = Math.floor(pIdx / 2);
+          const px = this.MARGIN_LEFT + col * (cardW + colGap);
+          const py = y + row * (tabSize + imgFrameH + rowGap);
+
+          doc.setFillColor(82, 82, 82);
+          doc.rect(px, py, tabSize, tabSize, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9);
+          doc.setTextColor(255, 255, 255);
+          doc.text(String(pic.number || pIdx + 1), px + tabSize / 2, py + 4.4, {
+            align: 'center',
+          });
+
+          const frameTop = py + tabSize;
+          doc.setFillColor(255, 255, 255);
+          doc.setDrawColor(148, 163, 184);
+          doc.setLineWidth(0.35);
+          doc.roundedRect(px, frameTop, cardW, imgFrameH, 2.5, 2.5, 'FD');
+          this.drawFittedImage(
+            doc,
+            pic.imageUrl,
+            px + 1,
+            frameTop + 1,
+            cardW - 2,
+            imgFrameH - 2,
+            true,
+            true
+          );
+        });
+
+        const gridBottomY =
+          y + Math.ceil(Math.min(3, pics.length) / 2) * (tabSize + imgFrameH + rowGap);
+        y = gridBottomY + 2;
+      }
     }
 
     recordFooter('Aufgabe 2 · Aufgabenbogen');
 
     // =========================================================================
-    // SPRECHEN PAGE 4: AUFGABE 3 — MITEINANDER SPRECHEN (KEINE ANTWORTEN/BEWERTUNG)
+    // SPRECHEN PAGE 4: AUFGABE 3 — ONLY WHEN PRESENT (A1 EXAMS)
     // =========================================================================
     const teil3 = exam.sprechenTeile[2];
-    doc.addPage();
-    y = this.drawOsdSprechenMasthead(
-      doc,
-      `${(teil3?.title || 'AUFGABE 3 | MITEINANDER SPRECHEN').toUpperCase()} · ${exam.serialNumber}`
-    );
-
     if (teil3) {
-      y = this.drawDottedAufgabeBanner(doc, y, teil3.title, 'insgesamt 25 Punkte') + 6;
+      doc.addPage();
+      y = this.drawOsdSprechenMasthead(
+        doc,
+        `${(teil3.title || 'AUFGABE 3 | MITEINANDER SPRECHEN').toUpperCase()} · ${exam.serialNumber}`,
+        isA2
+      );
+
+      y =
+        this.drawDottedAufgabeBanner(
+          doc,
+          y,
+          teil3.title,
+          `insgesamt ${spec.perTaskMaxPoints} Punkte`
+        ) + 6;
       y = this.drawSituationProse(doc, this.MARGIN_LEFT, y, this.USABLE_WIDTH, teil3.instruction) + 6;
 
       const a3ImgUrl = teil3.images?.[0]?.imageUrl || OSD_ASSET_PATHS.aufgabe3Rollenspiel;
@@ -924,9 +1001,9 @@ export class PdfGenerator {
         });
         y += 3;
       }
-    }
 
-    recordFooter('Aufgabe 3 · Aufgabenbogen (ohne Lösungen)');
+      recordFooter('Aufgabe 3 · Aufgabenbogen (ohne Lösungen)');
+    }
   }
 
   /**
@@ -975,19 +1052,21 @@ export class PdfGenerator {
     exam: ExamSet,
     scope: ExportScope
   ): void {
+    const isA2 = isA2ExamSet(exam);
+    const spec = getSprechenSpec(isA2);
     this.drawCornerMarks(doc);
     this.drawTricolorBar(doc, 10);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(15, 23, 42);
-    doc.text('AMTLICHE A1 MUSTERLÖSUNGEN & BEWERTUNGSSCHEMA', this.MARGIN_LEFT, 19);
+    doc.text(`AMTLICHE ${spec.level} MUSTERLÖSUNGEN & BEWERTUNGSSCHEMA`, this.MARGIN_LEFT, 19);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
     const scopeText =
-      scope === 'ANSWER_KEY' || scope === 'FULL_BOOKLET' ? 'A1 SPRECHEN' : scope;
+      scope === 'ANSWER_KEY' || scope === 'FULL_BOOKLET' ? `${spec.level} SPRECHEN` : scope;
     doc.text(
       `Prüfungssatz: ${exam.serialNumber} • ${exam.title} • Bereich: ${scopeText}`,
       this.MARGIN_LEFT,
@@ -1003,7 +1082,8 @@ export class PdfGenerator {
     if (
       scope === 'FULL_BOOKLET' ||
       scope === 'ANSWER_KEY' ||
-      scope === 'OSD_SPRECHEN'
+      scope === 'OSD_SPRECHEN' ||
+      scope === 'OSD_A2_SPRECHEN'
     ) {
       if (y + 55 > this.BOTTOM_MARGIN) {
         doc.addPage();
@@ -1015,7 +1095,7 @@ export class PdfGenerator {
       doc.setFontSize(11);
       doc.setTextColor(15, 23, 42);
       doc.text(
-        'ÖSD Sprechen — Musterdialoge, Redemittel & ÖSD Bewertungsschema (75 P.)',
+        `ÖSD ${spec.level} Sprechen — Musterdialoge, Redemittel & ÖSD Bewertungsschema (${spec.timing.totalPoints} P.)`,
         this.MARGIN_LEFT,
         y
       );
@@ -1027,7 +1107,7 @@ export class PdfGenerator {
           !isMultiImage &&
           (teil.teilNumber === 1 || /^\s*•\s+/.test(teil.sampleDialogueOrSpeech));
 
-        // Aufgabe 2: Attach each Photo directly beside its own Answers with English directly below EACH answer
+        // Aufgabe 2 (Multi-image A1): Attach each Photo directly beside its own Answers with English directly below EACH answer
         if (isMultiImage && teil.images) {
           if (y + 52 > this.BOTTOM_MARGIN) {
             doc.addPage();
@@ -1039,7 +1119,7 @@ export class PdfGenerator {
               doc,
               y,
               teil.title,
-              'Musterlösung · max. 25 Punkte'
+              `Musterlösung · max. ${spec.perTaskMaxPoints} Punkte`
             ) + 4;
 
           const deBlocks = splitAnswerBlocksByPictures(teil.sampleDialogueOrSpeech, teil.images);
@@ -1328,7 +1408,8 @@ export class PdfGenerator {
         const hasImgs =
           teil.images &&
           teil.images.some((im) => Boolean(getCachedOsdImage(im.imageUrl)));
-        const imgRowH = hasImgs ? 32 : 0;
+        const maxSingleImgH = isA2 && teil.teilNumber === 2 ? 72 : 28;
+        const imgRowH = hasImgs ? maxSingleImgH + 4 : 0;
 
         if (y + 38 + imgRowH > this.BOTTOM_MARGIN) {
           doc.addPage();
@@ -1342,7 +1423,7 @@ export class PdfGenerator {
             doc,
             y,
             teil.title,
-            'Musterlösung · max. 25 Punkte'
+            `Musterlösung · max. ${spec.perTaskMaxPoints} Punkte`
           ) + 4.5;
 
         if (hasImgs && teil.images) {
@@ -1352,7 +1433,7 @@ export class PdfGenerator {
           let maxDrawn = 0;
           teil.images.slice(0, 3).forEach((im, idx) => {
             const sx = this.MARGIN_LEFT + 4 + idx * (slotW + slotGap);
-            const h = this.drawFittedImage(doc, im.imageUrl, sx, innerY, slotW, 28, true);
+            const h = this.drawFittedImage(doc, im.imageUrl, sx, innerY, slotW, maxSingleImgH, true);
             if (h > maxDrawn) maxDrawn = h;
           });
           if (maxDrawn > 0) {
@@ -1461,7 +1542,8 @@ export class PdfGenerator {
 
           pairedTurns.forEach((turn) => {
             const trimmed = turn.deLine;
-            const isSpeaker = /^(Examiner|Student):/i.test(trimmed);
+            const isSpeaker = /^(Examiner|Student|A|B):/i.test(trimmed);
+            const isSecondarySpeaker = /^(Student|B):/i.test(trimmed);
             const isNumQ = /^[1-4]\.\s+/.test(trimmed);
 
             doc.setFont('helvetica', 'normal');
@@ -1513,7 +1595,11 @@ export class PdfGenerator {
               const fullWrapped = doc.splitTextToSize(`${speaker} ${rest}`, this.USABLE_WIDTH - 8);
               doc.text(fullWrapped, this.MARGIN_LEFT + 4, innerY);
               doc.setFont('helvetica', 'bold');
-              doc.setTextColor(185, 28, 28);
+              if (isSecondarySpeaker) {
+                doc.setTextColor(30, 64, 175);
+              } else {
+                doc.setTextColor(185, 28, 28);
+              }
               doc.text(speaker, this.MARGIN_LEFT + 4, innerY);
               innerY += fullWrapped.length * 3.6;
             } else if (isNumQ) {
@@ -1668,15 +1754,15 @@ export class PdfGenerator {
         this.drawDottedAufgabeBanner(
           doc,
           y,
-          'BEWERTUNG SPRECHEN · NUR FÜR DIE PRÜFUNGSKOMMISSION (75 PUNKTE)'
+          `BEWERTUNG SPRECHEN · NUR FÜR DIE PRÜFUNGSKOMMISSION (${spec.timing.totalPoints} PUNKTE)`
         ) + 5;
-      SPRECHEN_RUBRIC_ROWS.forEach((row) => {
+      spec.rubricRows.forEach((row) => {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.5);
         doc.setTextColor(15, 23, 42);
         doc.text(`${row.part}:`, this.MARGIN_LEFT + 4.5, ry);
         doc.setFont('helvetica', 'normal');
-        doc.text(row.criteria, this.MARGIN_LEFT + 64, ry);
+        doc.text(row.criteria, this.MARGIN_LEFT + 68, ry);
         doc.setFont('helvetica', 'bold');
         doc.text(`= ${row.total}`, this.MARGIN_RIGHT - 4.5, ry, { align: 'right' });
         ry += 5.4;
@@ -1690,7 +1776,7 @@ export class PdfGenerator {
       doc.setFontSize(8);
       doc.setTextColor(15, 23, 42);
       doc.text(
-        'GESAMTERGEBNIS: [      / 75 Punkte]    STATUS:   [   ] BESTANDEN (ab 45 P.)   [   ] NICHT BESTANDEN',
+        `GESAMTERGEBNIS: [      / ${spec.timing.totalPoints} Punkte]    STATUS:   [   ] BESTANDEN (ab ${spec.timing.passingPoints} P.)   [   ] NICHT BESTANDEN`,
         this.MARGIN_LEFT + 4.5,
         ry
       );
@@ -1698,7 +1784,8 @@ export class PdfGenerator {
       doc.setLineWidth(0.35);
       doc.roundedRect(this.MARGIN_LEFT, rStart, this.USABLE_WIDTH, ry - rStart + 4, 2, 2, 'S');
 
-      // English Scoring Tips, CEFR A1 Language Patterns & Notable Points
+      // English Scoring Tips, CEFR A1/A2 Language Patterns & Notable Points
+      const tips = spec.answerKeyTipsEn;
       y = ry + 9;
       if (y + 44 > this.BOTTOM_MARGIN) {
         doc.addPage();
@@ -1711,20 +1798,20 @@ export class PdfGenerator {
         this.drawDottedAufgabeBanner(
           doc,
           y,
-          OSD_ANSWER_KEY_TIPS_EN.title.toUpperCase()
+          tips.title.toUpperCase()
         ) + 4.2;
 
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(7.4);
       doc.setTextColor(71, 85, 105);
       const subWrapped = doc.splitTextToSize(
-        OSD_ANSWER_KEY_TIPS_EN.subtitle,
+        tips.subtitle,
         this.USABLE_WIDTH - 9
       );
       doc.text(subWrapped, this.MARGIN_LEFT + 4.5, ty);
       ty += subWrapped.length * 3.3 + 2.5;
 
-      OSD_ANSWER_KEY_TIPS_EN.groups.forEach((group) => {
+      tips.groups.forEach((group) => {
         if (ty + 16 > this.BOTTOM_MARGIN) {
           doc.setDrawColor(217, 119, 6);
           doc.setLineWidth(0.35);
@@ -1744,7 +1831,7 @@ export class PdfGenerator {
             this.drawDottedAufgabeBanner(
               doc,
               18,
-              `${OSD_ANSWER_KEY_TIPS_EN.title.toUpperCase()} (CONT.)`
+              `${tips.title.toUpperCase()} (CONT.)`
             ) + 4.5;
         }
 
@@ -1780,7 +1867,7 @@ export class PdfGenerator {
               this.drawDottedAufgabeBanner(
                 doc,
                 18,
-                `${OSD_ANSWER_KEY_TIPS_EN.title.toUpperCase()} (CONT.)`
+                `${tips.title.toUpperCase()} (CONT.)`
               ) + 4.5;
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(8.1);
@@ -1849,6 +1936,9 @@ export class PdfGenerator {
     candidateDetails?: CandidateDetails
   ): Blob {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const hasA2 = examSets.some((e) => isA2ExamSet(e));
+    const hasA1 = examSets.some((e) => !isA2ExamSet(e));
+    const levelTag = hasA1 && hasA2 ? 'A1 & A2' : hasA2 ? 'A2' : 'A1';
     const scopeLabel =
       scope === 'FULL_BOOKLET'
         ? 'Komplett'
@@ -1864,12 +1954,14 @@ export class PdfGenerator {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
     doc.setTextColor(15, 23, 42);
-    doc.text('A1 GERMAN EXAMS — ÖSD ZERTIFIKAT A1', 105, 45, { align: 'center' });
+    doc.text(`${levelTag} GERMAN EXAMS — ÖSD ZERTIFIKAT ${levelTag}`, 105, 45, {
+      align: 'center',
+    });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.setTextColor(100, 116, 139);
-    doc.text('Gemeinsamer europäischer Referenzrahmen für Sprachen (CEFR A1)', 105, 52, {
+    doc.text(`Gemeinsamer europäischer Referenzrahmen für Sprachen (CEFR ${levelTag})`, 105, 52, {
       align: 'center',
     });
 
@@ -1918,8 +2010,8 @@ export class PdfGenerator {
     );
     doc.text(
       `• Modul: ${
-        scope === 'ANSWER_KEY' ? 'Lösungen & Bewertung (A1 Sprechen)' : scopeLabel
-      } (ÖSD Zertifikat A1 Standard)`,
+        scope === 'ANSWER_KEY' ? `Lösungen & Bewertung (${levelTag} Sprechen)` : scopeLabel
+      } (ÖSD Zertifikat ${levelTag} Standard)`,
       this.MARGIN_LEFT + 4,
       145
     );
@@ -1965,7 +2057,7 @@ export class PdfGenerator {
 
       const leftExam = examSets[i];
       const leftText = doc.splitTextToSize(
-        `Satz ${i + 1} (${leftExam.serialNumber}): ${leftExam.title.replace(/^ÖSD A1 Satz \d+:\s*/i, '')}`,
+        `Satz ${i + 1} (${leftExam.serialNumber}): ${leftExam.title.replace(/^(?:ÖSD\s+)?(?:A1|A2)\s+Satz\s+\d+:\s*/i, '')}`,
         tocColW - 2
       )[0];
       doc.text(leftText, this.MARGIN_LEFT + 2, tocY);
@@ -1973,7 +2065,7 @@ export class PdfGenerator {
       const rightExam = examSets[i + 1];
       if (rightExam) {
         const rightText = doc.splitTextToSize(
-          `Satz ${i + 2} (${rightExam.serialNumber}): ${rightExam.title.replace(/^ÖSD A1 Satz \d+:\s*/i, '')}`,
+          `Satz ${i + 2} (${rightExam.serialNumber}): ${rightExam.title.replace(/^(?:ÖSD\s+)?(?:A1|A2)\s+Satz\s+\d+:\s*/i, '')}`,
           tocColW - 2
         )[0];
         doc.text(rightText, this.MARGIN_LEFT + tocColW + 6, tocY);

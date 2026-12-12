@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -24,18 +23,26 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { DownloadExamDialog } from '../components/DownloadExamDialog';
+import { ExamActionToolbar } from '../components/ExamActionToolbar';
 import { TopNavBar } from '../components/TopNavBar';
 import { useExam } from '../context/ExamContext';
 import { AppStrings } from '../data/appStrings';
+import { getSprechenSpec } from '../data/sprechenSpec';
 import { ExamExportManager } from '../services/exportManager';
-import { EXAM_MODULES, ExamSet, ExportScope } from '../types/exam';
+import { EXAM_MODULES, ExamModuleType, ExamSet, ExportScope, isA2ExamSet } from '../types/exam';
 
 export const DownloadScreen: React.FC = () => {
   const {
     osdExamSets,
+    osdA2ExamSets,
     allExamSets,
     selectedExam,
     selectExam,
+    startExam,
+    setAnswerKeySerial,
+    setAnswerKeyModule,
+    navigateTo,
     settings,
     updateSettings,
     candidateDetails,
@@ -57,21 +64,38 @@ export const DownloadScreen: React.FC = () => {
   const previewSectionRef = useRef<HTMLDivElement | null>(null);
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
 
+  const selectedIsA2 = isA2ExamSet(selectedExam);
+  const selectedSpec = getSprechenSpec(selectedIsA2);
+  const selectedModType: ExportScope = selectedIsA2 ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN';
+
   // Single Exam Studio State
-  const [singleScope, setSingleScope] = useState<ExportScope>('OSD_SPRECHEN');
+  const [singleScope, setSingleScope] = useState<ExportScope>(selectedModType);
   const [showLivePreview, setShowLivePreview] = useState<boolean>(false);
   const [previewZoom, setPreviewZoom] = useState<number>(1.0);
   const [copiedHtml, setCopiedHtml] = useState<boolean>(false);
   const [singleBusy, setSingleBusy] = useState<string | null>(null);
   const [catalogBusyKey, setCatalogBusyKey] = useState<string | null>(null);
+  const [catalogDialogExam, setCatalogDialogExam] = useState<ExamSet | null>(null);
   const [batchProgressText, setBatchProgressText] = useState<string>('');
   const [exportError, setExportError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setSingleScope((prev) => {
+      if (selectedIsA2 && prev === 'OSD_SPRECHEN') return 'OSD_A2_SPRECHEN';
+      if (!selectedIsA2 && prev === 'OSD_A2_SPRECHEN') return 'OSD_SPRECHEN';
+      return prev;
+    });
+  }, [selectedIsA2]);
+
   // Batch Export Studio State
-  const [batchScope, setBatchScope] = useState<ExportScope>('OSD_SPRECHEN');
+  const [batchScope, setBatchScope] = useState<ExportScope>('OSD_A2_SPRECHEN');
   const [batchIncludeAnswers, setBatchIncludeAnswers] = useState<boolean>(true);
 
-  const availableBatchSets = osdExamSets;
+  const availableBatchSets = useMemo(() => {
+    if (batchScope === 'OSD_A2_SPRECHEN') return osdA2ExamSets;
+    if (batchScope === 'OSD_SPRECHEN') return osdExamSets;
+    return allExamSets;
+  }, [batchScope, osdExamSets, osdA2ExamSets, allExamSets]);
 
   const [selectedSetSerials, setSelectedSetSerials] = useState<string[]>(() =>
     availableBatchSets.map((s) => s.serialNumber)
@@ -86,7 +110,7 @@ export const DownloadScreen: React.FC = () => {
 
   // Quick Download Catalog State
   const [catalogSearch, setCatalogSearch] = useState<string>('');
-  const [catalogScope, setCatalogScope] = useState<ExportScope>('OSD_SPRECHEN');
+  const [catalogScope, setCatalogScope] = useState<ExportScope>('FULL_BOOKLET');
 
   const currentExamIndex = useMemo(() => {
     const idx = allExamSets.findIndex((e) => e.serialNumber === selectedExam.serialNumber);
@@ -99,7 +123,12 @@ export const DownloadScreen: React.FC = () => {
   );
 
   const filteredCatalog = useMemo(() => {
-    const baseSets = osdExamSets;
+    const baseSets =
+      catalogScope === 'OSD_A2_SPRECHEN'
+        ? osdA2ExamSets
+        : catalogScope === 'OSD_SPRECHEN'
+        ? osdExamSets
+        : allExamSets;
     const q = catalogSearch.trim().toLowerCase();
     if (!q) return baseSets;
     return baseSets.filter(
@@ -108,7 +137,7 @@ export const DownloadScreen: React.FC = () => {
         e.title.toLowerCase().includes(q) ||
         e.theme.toLowerCase().includes(q)
     );
-  }, [osdExamSets, catalogSearch]);
+  }, [catalogScope, osdExamSets, osdA2ExamSets, allExamSets, catalogSearch]);
 
   const singleIncludeAnswers = settings.includeAnswerKeyInExport;
 
@@ -237,7 +266,8 @@ export const DownloadScreen: React.FC = () => {
   };
 
   const scopeLabelText = (scope: ExportScope) => {
-    if (scope === 'OSD_SPRECHEN') return 'ÖSD SPRECHEN EXAMS';
+    if (scope === 'OSD_A2_SPRECHEN') return 'A2 ÖSD SPRECHEN EXAMS';
+    if (scope === 'OSD_SPRECHEN') return 'A1 ÖSD SPRECHEN EXAMS';
     if (scope === 'ANSWER_KEY')
       return lang === 'en' ? 'Answers & Evaluation' : 'Antworten & Bewertung';
     return lang === 'en' ? 'Complete Booklet' : 'Komplettheft';
@@ -262,8 +292,8 @@ export const DownloadScreen: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-xl">
                     {lang === 'en'
-                      ? 'Official A1 Exam & Solution Downloads'
-                      : 'Amtlicher A1 Prüfungs- & Lösungs-Download'}
+                      ? 'Official A1 & A2 Exam & Solution Downloads'
+                      : 'Amtlicher A1 & A2 Prüfungs- & Lösungs-Download'}
                   </h2>
                   <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
                     DIN A4
@@ -271,8 +301,8 @@ export const DownloadScreen: React.FC = () => {
                 </div>
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
                   {lang === 'en'
-                    ? `Direct vector PDF files, editable Word DOCX documents, PDF-only batch ZIP archives, and standalone HTML sheets for ÖSD A1 Sprechen.`
-                    : `Direkte PDF-Dateien, bearbeitbare Word-DOCX-Dokumente, reine PDF-ZIP-Archive und Offline-HTML-Bögen für ÖSD A1 Sprechen.`}
+                    ? `Direct vector PDF files, editable Word DOCX documents, PDF-only batch ZIP archives, and standalone HTML sheets for ÖSD A1 & A2 Sprechen.`
+                    : `Direkte PDF-Dateien, bearbeitbare Word-DOCX-Dokumente, reine PDF-ZIP-Archive und Offline-HTML-Bögen für ÖSD A1 & A2 Sprechen.`}
                 </p>
               </div>
             </div>
@@ -445,11 +475,20 @@ export const DownloadScreen: React.FC = () => {
                     }}
                     className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-hidden dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
-                    {allExamSets.map((exam, idx) => (
-                      <option key={exam.serialNumber} value={exam.serialNumber}>
-                        {`${idx + 1}. ${exam.serialNumber} — ${exam.title}`}
-                      </option>
-                    ))}
+                    <optgroup label={`A1 ÖSD Sprechen (${osdExamSets.length})`}>
+                      {osdExamSets.map((exam, idx) => (
+                        <option key={exam.serialNumber} value={exam.serialNumber}>
+                          {`A1-${idx + 1}. ${exam.serialNumber} — ${exam.title}`}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={`A2 ÖSD Sprechen (${osdA2ExamSets.length})`}>
+                      {osdA2ExamSets.map((exam, idx) => (
+                        <option key={exam.serialNumber} value={exam.serialNumber}>
+                          {`A2-${idx + 1}. ${exam.serialNumber} — ${exam.title}`}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                   <button
                     type="button"
@@ -474,18 +513,21 @@ export const DownloadScreen: React.FC = () => {
                   {lang === 'en' ? 'Document Scope' : 'Prüfungsumfang'}
                 </label>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(['FULL_BOOKLET', 'OSD_SPRECHEN'] as ExportScope[]).map((scopeOption) => {
+                  {(['FULL_BOOKLET', selectedModType] as ExportScope[]).map((scopeOption) => {
                     const isActive = singleScope === scopeOption;
                     const title =
                       scopeOption === 'FULL_BOOKLET'
                         ? lang === 'en'
                           ? 'Full Booklet'
                           : 'Komplettheft'
-                        : 'ÖSD SPRECHEN EXAMS';
+                        : selectedIsA2
+                        ? 'A2 ÖSD SPRECHEN EXAMS'
+                        : 'A1 ÖSD SPRECHEN EXAMS';
+                    const modKey = selectedIsA2 ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN';
                     const meta =
                       scopeOption === 'FULL_BOOKLET'
-                        ? 'ca. 10 Min. • Aufgabe 1–3'
-                        : `${EXAM_MODULES.OSD_SPRECHEN.defaultDurationMinutes} Min. • ${EXAM_MODULES.OSD_SPRECHEN.maxPoints} P.`;
+                        ? `ca. 10 Min. • Aufgabe 1–${selectedExam.sprechenTeile.length}`
+                        : `${EXAM_MODULES[modKey].defaultDurationMinutes} Min. • ${EXAM_MODULES[modKey].maxPoints} P.`;
                     return (
                       <button
                         key={scopeOption}
@@ -531,8 +573,8 @@ export const DownloadScreen: React.FC = () => {
                     <span className="text-[11px] text-slate-600 dark:text-slate-400">
                       {singleIncludeAnswers
                         ? lang === 'en'
-                          ? 'Exam pages stay answer-free; bilingual solutions, phrases, 75-pt rubric & tips start on a new page.'
-                          : 'Aufgabenbögen bleiben ohne Antworten; Lösungen, Redemittel, 75-P.-Schema & Tipps folgen separat.'
+                          ? `Exam pages stay answer-free; bilingual solutions, phrases, ${selectedSpec.timing.totalPoints}-pt rubric & tips start on a new page.`
+                          : `Aufgabenbögen bleiben ohne Antworten; Lösungen, Redemittel, ${selectedSpec.timing.totalPoints}-P.-Schema & Tipps folgen separat.`
                         : lang === 'en'
                         ? 'Student-only exam sheets without solutions. Use the green section below for separate keys.'
                         : 'Nur Aufgabenhefte ohne Lösungen. Antwortschlüssel separat im Bereich unten laden.'}
@@ -712,8 +754,8 @@ export const DownloadScreen: React.FC = () => {
                       </h4>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">
                         {lang === 'en'
-                          ? 'Separate document containing model dialogues, English translations & BEWERTUNG SPRECHEN (75 pt)'
-                          : 'Separates Dokument mit Musterdialogen, Übersetzungen & BEWERTUNG SPRECHEN (75 P.)'}
+                          ? `Separate document containing model dialogues, English translations & BEWERTUNG SPRECHEN (${selectedSpec.timing.totalPoints} pt)`
+                          : `Separates Dokument mit Musterdialogen, Übersetzungen & BEWERTUNG SPRECHEN (${selectedSpec.timing.totalPoints} P.)`}
                       </p>
                     </div>
                   </div>
@@ -803,7 +845,7 @@ export const DownloadScreen: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      {lang === 'en' ? 'A1 Batch Packages' : 'Stapel-Export (Alle A1 Sätze)'}
+                      {lang === 'en' ? 'A1 & A2 Batch Packages' : 'Stapel-Export (A1 & A2)'}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {lang === 'en'
@@ -815,8 +857,8 @@ export const DownloadScreen: React.FC = () => {
               </div>
 
               {/* Batch Module Scope */}
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['FULL_BOOKLET', 'OSD_SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((mod) => {
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(['OSD_SPRECHEN', 'OSD_A2_SPRECHEN', 'FULL_BOOKLET', 'ANSWER_KEY'] as ExportScope[]).map((mod) => {
                   const active = batchScope === mod;
                   return (
                     <button
@@ -834,7 +876,9 @@ export const DownloadScreen: React.FC = () => {
                           ? `All (${allExamSets.length})`
                           : `Alle (${allExamSets.length})`
                         : mod === 'OSD_SPRECHEN'
-                        ? `ÖSD (${osdExamSets.length})`
+                        ? `A1 (${osdExamSets.length})`
+                        : mod === 'OSD_A2_SPRECHEN'
+                        ? `A2 (${osdA2ExamSets.length})`
                         : lang === 'en'
                         ? 'Answers'
                         : 'Antworten'}
@@ -882,7 +926,7 @@ export const DownloadScreen: React.FC = () => {
                   </div>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 max-h-32 overflow-y-auto">
-                  {availableBatchSets.map((exam, idx) => {
+                  {availableBatchSets.map((exam) => {
                     const checked = selectedSetSerials.includes(exam.serialNumber);
                     return (
                       <button
@@ -897,7 +941,12 @@ export const DownloadScreen: React.FC = () => {
                         }`}
                       >
                         {checked && <Check className="h-3 w-3 text-blue-700 dark:text-blue-400" />}
-                        <span className="truncate">{exam.serialNumber.replace('DE-A1-', '').replace('OSD-A1-', 'ÖSD-')}</span>
+                        <span className="truncate">
+                          {exam.serialNumber
+                            .replace('DE-A1-', '')
+                            .replace('OSD-A1-', 'A1-')
+                            .replace('OSD-A2-', 'A2-')}
+                        </span>
                       </button>
                     );
                   })}
@@ -1121,14 +1170,14 @@ export const DownloadScreen: React.FC = () => {
           </section>
         )}
 
-        {/* Quick Download Catalog for All 20 Exam Sets */}
+        {/* Quick Download Catalog for All Exam Sets */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 {lang === 'en'
-                  ? `All ${osdExamSets.length} Exam Sets & Solutions — Quick Direct Downloads`
-                  : `Alle ${osdExamSets.length} Prüfungssätze & Lösungen — Direkt-Downloads`}
+                  ? `All ${allExamSets.length} Exam Sets (A1 & A2) & Solutions — Quick Direct Downloads`
+                  : `Alle ${allExamSets.length} Prüfungssätze (A1 & A2) & Lösungen — Direkt-Downloads`}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {lang === 'en'
@@ -1144,7 +1193,7 @@ export const DownloadScreen: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               {/* Catalog Scope Filter */}
               <div className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-800">
-                {(['FULL_BOOKLET', 'OSD_SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((sc) => (
+                {(['FULL_BOOKLET', 'OSD_SPRECHEN', 'OSD_A2_SPRECHEN', 'ANSWER_KEY'] as ExportScope[]).map((sc) => (
                   <button
                     key={sc}
                     type="button"
@@ -1160,7 +1209,9 @@ export const DownloadScreen: React.FC = () => {
                         ? `All (${allExamSets.length})`
                         : `Alle (${allExamSets.length})`
                       : sc === 'OSD_SPRECHEN'
-                      ? 'ÖSD SPRECHEN'
+                      ? `A1 (${osdExamSets.length})`
+                      : sc === 'OSD_A2_SPRECHEN'
+                      ? `A2 (${osdA2ExamSets.length})`
                       : lang === 'en'
                       ? 'Answers'
                       : 'Antworten'}
@@ -1185,6 +1236,7 @@ export const DownloadScreen: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {filteredCatalog.map((exam) => {
               const isSelected = selectedExam.serialNumber === exam.serialNumber;
+              const examIsA2 = isA2ExamSet(exam);
               return (
                 <div
                   key={exam.serialNumber}
@@ -1202,9 +1254,9 @@ export const DownloadScreen: React.FC = () => {
                       <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
                         {catalogScope === 'ANSWER_KEY'
                           ? 'Lösungen & Bewertung'
-                          : catalogScope === 'OSD_SPRECHEN'
-                          ? 'ÖSD SPRECHEN'
-                          : 'ÖSD A1 Sprechen'}
+                          : examIsA2
+                          ? 'A2 ÖSD Sprechen'
+                          : 'A1 ÖSD Sprechen'}
                       </span>
                     </div>
                     <h4 className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white line-clamp-1">
@@ -1215,72 +1267,76 @@ export const DownloadScreen: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="mt-3.5 flex items-center gap-1.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
-                    <button
-                      type="button"
-                      disabled={catalogBusyKey !== null}
-                      onClick={() =>
-                        runCatalogExport(exam, 'PDF', () =>
-                          downloadDirectPdf(exam, catalogScope, singleIncludeAnswers)
-                        )
-                      }
-                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-red-700 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:opacity-60"
-                    >
-                      {catalogBusyKey === `${exam.serialNumber}_PDF` ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <FileDown className="h-3.5 w-3.5" />
-                      )}
-                      <span>PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={catalogBusyKey !== null}
-                      onClick={() =>
-                        runCatalogExport(exam, 'KEY', () => downloadSolutionPdf(exam, catalogScope))
-                      }
-                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                    >
-                      {catalogBusyKey === `${exam.serialNumber}_KEY` ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <BookOpen className="h-3.5 w-3.5" />
-                      )}
-                      <span>{lang === 'en' ? 'Key' : 'Lösung'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={catalogBusyKey !== null}
-                      onClick={() =>
-                        runCatalogExport(exam, 'DOCX', () =>
-                          downloadDocx(exam, catalogScope, singleIncludeAnswers)
-                        )
-                      }
-                      className="flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 transition hover:bg-blue-100 disabled:opacity-60 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
-                    >
-                      {catalogBusyKey === `${exam.serialNumber}_DOCX` ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <FileText className="h-3.5 w-3.5" />
-                      )}
-                      <span>DOCX</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenPreviewFor(exam, catalogScope)}
-                      className="flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                      title={lang === 'en' ? 'Open A4 Preview' : 'A4 Vorschau öffnen'}
-                      aria-label={lang === 'en' ? 'Open A4 Preview' : 'A4 Vorschau öffnen'}
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <ExamActionToolbar
+                    exam={exam}
+                    lang={lang}
+                    busyKey={catalogBusyKey}
+                    onStartExam={() => {
+                      const mod: ExamModuleType = examIsA2 ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN';
+                      startExam(exam, mod);
+                    }}
+                    onViewSolutions={() => {
+                      const mod: ExamModuleType = examIsA2 ? 'OSD_A2_SPRECHEN' : 'OSD_SPRECHEN';
+                      setAnswerKeySerial(exam.serialNumber);
+                      setAnswerKeyModule(mod);
+                      navigateTo('ANSWER_KEY');
+                    }}
+                    onOpenEditor={() => {
+                      selectExam(exam);
+                      navigateTo('EXAM_EDITOR');
+                    }}
+                    onDownloadPdf={() => {
+                      const targetScope: ExportScope =
+                        catalogScope === 'ANSWER_KEY'
+                          ? 'ANSWER_KEY'
+                          : examIsA2
+                          ? 'OSD_A2_SPRECHEN'
+                          : 'OSD_SPRECHEN';
+                      runCatalogExport(exam, 'PDF', () =>
+                        downloadDirectPdf(exam, targetScope, singleIncludeAnswers)
+                      );
+                    }}
+                    onDownloadDocx={() => {
+                      const targetScope: ExportScope =
+                        catalogScope === 'ANSWER_KEY'
+                          ? 'ANSWER_KEY'
+                          : examIsA2
+                          ? 'OSD_A2_SPRECHEN'
+                          : 'OSD_SPRECHEN';
+                      runCatalogExport(exam, 'DOCX', () =>
+                        downloadDocx(exam, targetScope, singleIncludeAnswers)
+                      );
+                    }}
+                    onOpenPreview={() => {
+                      const targetScope: ExportScope =
+                        catalogScope === 'ANSWER_KEY'
+                          ? 'ANSWER_KEY'
+                          : examIsA2
+                          ? 'OSD_A2_SPRECHEN'
+                          : 'OSD_SPRECHEN';
+                      handleOpenPreviewFor(exam, targetScope);
+                    }}
+                    onOpenBooklet={() => {
+                      selectExam(exam);
+                      setCatalogDialogExam(exam);
+                    }}
+                  />
                 </div>
               );
             })}
           </div>
         </section>
       </main>
+
+      {catalogDialogExam && (
+        <DownloadExamDialog
+          examSet={catalogDialogExam}
+          initialScope="FULL_BOOKLET"
+          initialTab="OPTIONS"
+          isOpen={!!catalogDialogExam}
+          onClose={() => setCatalogDialogExam(null)}
+        />
+      )}
     </div>
   );
 };
